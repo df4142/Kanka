@@ -119,10 +119,7 @@ export default function App() {
     return window.localStorage.getItem(`${STORAGE_PREFIX}nickname`) || "";
   });
 
-  const [statusText, setStatusText] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return window.localStorage.getItem(`${STORAGE_PREFIX}status_text`) || "";
-  });
+  const [passwordInput, setPasswordInput] = useState("");
 
   const [darkTheme, setDarkTheme] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -135,8 +132,6 @@ export default function App() {
     return window.localStorage.getItem(`${STORAGE_PREFIX}auto_clear_dm`) === "1";
   });
 
-  const [fdPasswordInput, setFdPasswordInput] = useState("");
-  const [fdPasswordConfirm, setFdPasswordConfirm] = useState("");
   const [storedFdAuth, setStoredFdAuth] = useState(() => {
     if (typeof window === "undefined") return null;
     try {
@@ -146,6 +141,17 @@ export default function App() {
       return null;
     }
   });
+
+  const [userPasswords, setUserPasswords] = useState(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}user_pass`);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
   const [isFdAuthenticated, setIsFdAuthenticated] = useState(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem(`${STORAGE_PREFIX}fd_authed`) === "1";
@@ -181,7 +187,7 @@ export default function App() {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [adminTab, setAdminTab] = useState("chats"); // "chats" | "logins" | "bans"
+  const [adminTab, setAdminTab] = useState("chats");
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -220,44 +226,45 @@ export default function App() {
   const seenMsgKeysRef = useRef(new Set());
   const initialThreadsLoadedRef = useRef(new Set());
 
-  const typingFdName = isReservedFdName(nickname);
   const isFdAdmin = entered && isReservedFdName(nickname) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
 
   const tg = useMemo(() => {
     if (darkTheme) {
       return {
-        bg: "bg-[#0e1621] text-[#f5f5f5]",
+        bg: "bg-[#0b131e] text-[#f5f5f5]",
         panel: "bg-[#17212b] text-[#f5f5f5]",
         header: "bg-[#17212b] border-[#0e1621] text-white",
         hover: "hover:bg-[#202b36]",
         activeRow: "bg-[#2b5278]",
         border: "border-[#0e1621]",
         divider: "border-[#232e3c]",
-        input: "bg-[#242f3d] text-white placeholder-[#708499] border-transparent",
+        input:
+          "bg-[#242f3d] text-white placeholder-[#708499] border border-[#2f3d4f]",
         muted: "text-[#7f91a4]",
         chatBg: "bg-[#0e1621]",
         msgOut: "bg-[#2b5278] text-white",
         msgIn: "bg-[#182533] text-[#f5f5f5]",
-        accent: "bg-[#2b5278] hover:bg-[#33618e] text-white",
-        accentText: "text-[#6ab2f2]",
+        accent: "bg-[#1d4ed8] hover:bg-[#1e40af] text-white",
+        accentText: "text-[#60a5fa]",
       };
     }
     return {
-      bg: "bg-[#e7ebf0] text-[#111b21]",
+      bg: "bg-[#eef2f6] text-[#111b21]",
       panel: "bg-white text-[#111b21]",
-      header: "bg-[#517da2] border-[#456c8d] text-white",
+      header: "bg-[#1e3a5f] border-[#172d4a] text-white",
       hover: "hover:bg-[#f1f3f5]",
       activeRow: "bg-[#e6f0f8]",
       border: "border-[#e4e8ec]",
-      divider: "border-[#e6eaee]",
-      input: "bg-[#f1f3f5] text-[#111b21] placeholder-[#8292a0] border-transparent",
-      muted: "text-[#707579]",
+      divider: "border-[#e2e8f0]",
+      input:
+        "bg-[#f8fafc] text-[#111b21] placeholder-[#8292a0] border border-[#cbd5e1]",
+      muted: "text-[#64748b]",
       chatBg: "bg-[#8db5c0]/30",
       msgOut: "bg-[#effdde] text-[#111b21]",
       msgIn: "bg-white text-[#111b21]",
-      accent: "bg-[#2481cc] hover:bg-[#1e70b3] text-white",
-      accentText: "text-[#2481cc]",
+      accent: "bg-[#1e3a5f] hover:bg-[#172d4a] text-white",
+      accentText: "text-[#1e3a5f]",
     };
   }, [darkTheme]);
 
@@ -275,7 +282,6 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(`${STORAGE_PREFIX}nickname`, nickname);
-    window.localStorage.setItem(`${STORAGE_PREFIX}status_text`, statusText);
     window.localStorage.setItem(`${STORAGE_PREFIX}dark_theme`, darkTheme ? "1" : "0");
     window.localStorage.setItem(
       `${STORAGE_PREFIX}auto_clear_dm`,
@@ -286,7 +292,15 @@ export default function App() {
       `${STORAGE_PREFIX}fd_authed`,
       isFdAuthenticated ? "1" : "0"
     );
-  }, [nickname, statusText, darkTheme, autoClearOnClose, entered, isFdAuthenticated]);
+  }, [nickname, darkTheme, autoClearOnClose, entered, isFdAuthenticated]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      `${STORAGE_PREFIX}user_pass`,
+      JSON.stringify(userPasswords)
+    );
+  }, [userPasswords]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -359,7 +373,7 @@ export default function App() {
     }
     setDmPeer(null);
     setEntered(false);
-    setLoginError("Yönetici (FD) tarafından engellendiniz.");
+    setLoginError("Erişim engellendi.");
   }, [isMyBanned, isFdAdmin, myId]);
 
   useEffect(() => {
@@ -371,7 +385,6 @@ export default function App() {
     const entry = {
       id: myId,
       name: cleanNick,
-      statusText: statusText.trim().slice(0, 50),
       isAdmin: isFdAdmin,
       lastLoginAt: loginTs,
     };
@@ -386,7 +399,6 @@ export default function App() {
       set(userRef, {
         id: myId,
         name: cleanNick,
-        statusText: statusText.trim().slice(0, 50),
         isAdmin: isFdAdmin,
         updatedAt: loginTs,
       });
@@ -400,7 +412,7 @@ export default function App() {
 
       return () => unsubUsers();
     }
-  }, [entered, nickname, statusText, isFdAdmin, myId]);
+  }, [entered, nickname, isFdAdmin, myId]);
 
   useEffect(() => {
     if (!entered || !isFdAdmin || !dbRef.current) return;
@@ -433,12 +445,11 @@ export default function App() {
       map.set(myId, {
         id: myId,
         name: isFdAdmin ? "FD" : nickname.trim() || "kanka",
-        statusText: statusText.trim(),
         isAdmin: isFdAdmin,
       });
     }
     return map;
-  }, [onlineUsers, bannedUsers, entered, isMyBanned, myId, isFdAdmin, nickname, statusText]);
+  }, [onlineUsers, bannedUsers, entered, isMyBanned, myId, isFdAdmin, nickname]);
 
   const otherUsers = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase("tr");
@@ -543,27 +554,24 @@ export default function App() {
   function handleEnter(e) {
     if (e) e.preventDefault();
     const cleanNick = nickname.trim();
+    const pass = passwordInput.trim();
+
     if (!cleanNick) {
-      setLoginError("Lütfen bir nick gir.");
+      setLoginError("Kullanıcı adı gerekli.");
+      return;
+    }
+    if (pass.length < 4) {
+      setLoginError("Şifre en az 4 karakter olmalıdır.");
       return;
     }
     if (isMyBanned && !isReservedFdName(cleanNick)) {
-      setLoginError("Bu hesap yönetici tarafından engellenmiştir.");
+      setLoginError("Bu hesap erişime kapatılmıştır.");
       return;
     }
 
     if (isReservedFdName(cleanNick)) {
-      const pass = fdPasswordInput.trim();
-      if (pass.length < 4) {
-        setLoginError("FD için en az 4 karakterli parola gir.");
-        return;
-      }
       const incomingHash = hashSecret(pass);
       if (!storedFdAuth || !storedFdAuth.passwordHash) {
-        if (fdPasswordConfirm.trim() !== pass) {
-          setLoginError("Parola tekrarı eşleşmiyor.");
-          return;
-        }
         const authRecord = {
           passwordHash: incomingHash,
           ownerId: myId,
@@ -579,36 +587,50 @@ export default function App() {
         if (dbRef.current) {
           set(ref(dbRef.current, `${DB_ROOT}/admin_config/fd`), authRecord);
         }
+        setPasswordInput("");
         setNickname("FD");
         setIsFdAuthenticated(true);
         setLoginError("");
         setEntered(true);
-        setToast("FD yönetici girişi aktif.");
         return;
       }
       if (incomingHash !== storedFdAuth.passwordHash) {
-        setLoginError("FD parolası hatalı.");
+        setLoginError("Hatalı şifre.");
         return;
       }
+      setPasswordInput("");
       setNickname("FD");
       setIsFdAuthenticated(true);
       setLoginError("");
       setEntered(true);
-      setToast("FD yönetici girişi aktif.");
       return;
     }
 
+    const userKey = cleanNick.toLocaleLowerCase("tr");
+    const incomingUserHash = hashSecret(pass);
+    const existingHash = userPasswords[userKey];
+
+    if (existingHash && existingHash !== incomingUserHash) {
+      setLoginError("Hatalı şifre.");
+      return;
+    }
+
+    if (!existingHash) {
+      setUserPasswords((prev) => ({ ...prev, [userKey]: incomingUserHash }));
+    }
+
+    setPasswordInput("");
     setIsFdAuthenticated(false);
     setNickname(cleanNick);
     setLoginError("");
     setEntered(true);
-    setToast(`${cleanNick} olarak giriş yapıldı.`);
   }
 
   function handleLogout() {
     if (dbRef.current) {
       remove(ref(dbRef.current, `${DB_ROOT}/users/${myId}`));
     }
+    setPasswordInput("");
     setDmPeer(null);
     setMessageAlert(null);
     setDrawerOpen(false);
@@ -627,7 +649,7 @@ export default function App() {
       navigator.clipboard.writeText(text).catch(() => {});
     }
     setCopiedInvite(true);
-    setToast("Davet bağlantısı kopyalandı.");
+    setToast("Bağlantı kopyalandı.");
     setTimeout(() => setCopiedInvite(false), 2000);
   }
 
@@ -652,7 +674,7 @@ export default function App() {
     if (dmPeer && buildDmThreadKey(myId, dmPeer.id) === threadKey) {
       setDmMessages([]);
     }
-    setToast(`${label} mesajları silindi.`);
+    setToast(`${label} temizlendi.`);
   }
 
   function handleClearAllThreads() {
@@ -662,7 +684,7 @@ export default function App() {
     }
     setAllDmMeta({});
     setDmMessages([]);
-    setToast("Tüm sohbetler temizlendi.");
+    setToast("Tüm kayıtlar temizlendi.");
   }
 
   function handleCloseDm() {
@@ -672,7 +694,7 @@ export default function App() {
         remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`));
       }
       setDmMessages([]);
-      setToast(`${dmPeer.name} ile sohbet kapatılırken silindi.`);
+      setToast("Sohbet kapatılırken silindi.");
     }
     setDmPeer(null);
   }
@@ -713,7 +735,7 @@ export default function App() {
       set(ref(dbRef.current, `${DB_ROOT}/banned_users/${target.id}`), rec);
       remove(ref(dbRef.current, `${DB_ROOT}/users/${target.id}`));
     }
-    setToast(`${rec.name} banlandı.`);
+    setToast(`${rec.name} engellendi.`);
   }
 
   function handleUnbanUser(uid) {
@@ -726,7 +748,7 @@ export default function App() {
     if (dbRef.current) {
       remove(ref(dbRef.current, `${DB_ROOT}/banned_users/${uid}`));
     }
-    setToast("Ban kaldırıldı.");
+    setToast("Engel kaldırıldı.");
   }
 
   function formatThreadLabel(threadKey) {
@@ -746,118 +768,110 @@ export default function App() {
     [allDmMeta]
   );
 
-  // ---------------- GİRİŞ EKRANI (TELEGRAM TARZI) ----------------
+  // ---------------- BANKA TARZI SADE GİRİŞ EKRANI ----------------
   if (!entered) {
-    const needsFdSetup = typingFdName && (!storedFdAuth || !storedFdAuth.passwordHash);
-
     return (
-      <div className={`min-h-screen ${tg.bg} flex flex-col items-center justify-center p-4`}>
-        <div className={`w-full max-w-sm ${tg.panel} rounded-3xl shadow-2xl border ${tg.divider} p-7 space-y-6`}>
-          <div className="flex flex-col items-center text-center space-y-3">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#2aabee] to-[#229ed9] flex items-center justify-center shadow-lg">
-              <Send className="w-9 h-9 text-white -ml-0.5 mt-0.5" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">kanka</h1>
-              <p className={`text-sm mt-1 ${tg.muted}`}>
-                Hızlı, sade ve iki kişilik özel sohbet
-              </p>
-            </div>
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${darkTheme ? "bg-[#242f3d] text-[#6ab2f2]" : "bg-[#e8f4fc] text-[#2481cc]"}`}>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {totalOnline} kişi çevrimiçi
+      <div className={`min-h-screen ${tg.bg} flex flex-col justify-between p-4`}>
+        <header className="w-full max-w-md mx-auto flex items-center justify-between pt-1">
+          <div className="flex items-center gap-2">
+            <Lock className={`w-4 h-4 ${tg.accentText}`} />
+            <span className="font-bold text-sm tracking-wide uppercase">
+              kanka
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => setDarkTheme((d) => !d)}
+            className={`p-2 rounded-lg border ${tg.divider} ${tg.panel}`}
+            title="Tema"
+          >
+            {darkTheme ? (
+              <Sun className="w-4 h-4 text-amber-300" />
+            ) : (
+              <Moon className="w-4 h-4 text-[#1e3a5f]" />
+            )}
+          </button>
+        </header>
 
-          <form onSubmit={handleEnter} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className={`block text-xs font-semibold uppercase tracking-wider ${tg.muted}`}>
-                Kullanıcı Adı (Nick)
-              </label>
-              <input
-                type="text"
-                maxLength={20}
-                value={nickname}
-                onChange={(e) => {
-                  setNickname(e.target.value);
-                  if (loginError) setLoginError("");
-                }}
-                placeholder="Örn: Ahmet, Zeynep..."
-                className={`w-full px-4 py-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#2481cc] transition ${tg.input}`}
-              />
+        <main className="w-full max-w-sm mx-auto my-auto">
+          <div
+            className={`${tg.panel} rounded-2xl shadow-xl border ${tg.divider} p-6 space-y-5`}
+          >
+            <div className="flex items-center gap-3 pb-3 border-b border-white/10">
+              <div
+                className={`w-11 h-11 rounded-xl flex items-center justify-center ${
+                  darkTheme
+                    ? "bg-[#1e3a5f] text-sky-300"
+                    : "bg-[#eef2f6] text-[#1e3a5f]"
+                }`}
+              >
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold tracking-tight">kanka</h1>
+                <p className={`text-xs ${tg.muted}`}>Müşteri / Kullanıcı Girişi</p>
+              </div>
             </div>
 
-            {typingFdName && (
-              <div className={`p-3.5 rounded-xl border space-y-2.5 ${darkTheme ? "bg-[#202b36] border-[#334658]" : "bg-amber-50 border-amber-200"}`}>
-                <div className={`flex items-center gap-1.5 text-xs font-bold ${darkTheme ? "text-amber-300" : "text-amber-800"}`}>
-                  <Lock className="w-4 h-4" />
-                  {needsFdSetup ? "FD Yönetici Parolası Oluştur" : "FD Yönetici Parolası"}
-                </div>
+            <form onSubmit={handleEnter} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  className={`block text-xs font-semibold ${tg.muted}`}
+                >
+                  Kullanıcı Adı
+                </label>
                 <input
-                  type="password"
-                  value={fdPasswordInput}
+                  type="text"
+                  maxLength={20}
+                  autoComplete="username"
+                  value={nickname}
                   onChange={(e) => {
-                    setFdPasswordInput(e.target.value);
+                    setNickname(e.target.value);
                     if (loginError) setLoginError("");
                   }}
-                  placeholder={needsFdSetup ? "Yeni parola (min 4 karakter)" : "Parolan..."}
-                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none ${tg.input}`}
+                  placeholder="Kullanıcı adınız"
+                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
                 />
-                {needsFdSetup && (
-                  <input
-                    type="password"
-                    value={fdPasswordConfirm}
-                    onChange={(e) => {
-                      setFdPasswordConfirm(e.target.value);
-                      if (loginError) setLoginError("");
-                    }}
-                    placeholder="Parolayı tekrar gir"
-                    className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none ${tg.input}`}
-                  />
-                )}
               </div>
-            )}
 
-            <div className="space-y-1.5">
-              <label className={`block text-xs font-semibold uppercase tracking-wider ${tg.muted}`}>
-                Hakkında / Durum (İsteğe Bağlı)
-              </label>
-              <input
-                type="text"
-                maxLength={50}
-                value={statusText}
-                onChange={(e) => setStatusText(e.target.value)}
-                placeholder="Örn: Müsaitim, yazabilirsin"
-                className={`w-full px-4 py-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-[#2481cc] transition ${tg.input}`}
-              />
-            </div>
-
-            {loginError && (
-              <div className="text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3.5 py-2.5 text-center">
-                {loginError}
+              <div className="space-y-1.5">
+                <label
+                  className={`block text-xs font-semibold ${tg.muted}`}
+                >
+                  Şifre
+                </label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={passwordInput}
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    if (loginError) setLoginError("");
+                  }}
+                  placeholder="••••••••"
+                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
+                />
               </div>
-            )}
 
-            <button
-              type="submit"
-              className={`w-full py-3.5 rounded-xl font-semibold text-sm uppercase tracking-wide shadow-md transition ${tg.accent}`}
-            >
-              Sohbete Başla
-            </button>
-          </form>
+              {loginError && (
+                <div className="text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2 text-center">
+                  {loginError}
+                </div>
+              )}
 
-          <div className="flex items-center justify-between pt-2 border-t border-white/10">
-            <span className={`text-xs ${tg.muted}`}>Görünüm</span>
-            <button
-              type="button"
-              onClick={() => setDarkTheme((d) => !d)}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium ${darkTheme ? "bg-[#242f3d] text-white" : "bg-[#f1f3f5] text-[#111b21]"}`}
-            >
-              {darkTheme ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-[#517da2]" />}
-              {darkTheme ? "Açık Tema" : "Koyu Tema"}
-            </button>
+              <button
+                type="submit"
+                className={`w-full py-3 rounded-lg font-semibold text-sm shadow transition ${tg.accent}`}
+              >
+                Giriş Yap
+              </button>
+            </form>
           </div>
-        </div>
+        </main>
+
+        <footer className={`w-full max-w-md mx-auto text-center text-[11px] ${tg.muted}`}>
+          kanka • Güvenli Erişim
+        </footer>
       </div>
     );
   }
@@ -865,14 +879,12 @@ export default function App() {
   // ---------------- ANA TELEGRAM ARAYÜZÜ ----------------
   return (
     <div className={`h-screen w-screen overflow-hidden flex flex-col ${tg.bg}`}>
-      {/* Toast Bildirimi */}
       {toast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] bg-black/80 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg">
           {toast}
         </div>
       )}
 
-      {/* Gelen Mesaj Banner */}
       {messageAlert && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-md bg-[#2481cc] text-white rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-3">
           <button
@@ -882,26 +894,33 @@ export default function App() {
           >
             <Bell className="w-4 h-4 shrink-0 text-amber-200" />
             <div className="min-w-0">
-              <div className="text-xs font-bold truncate">{messageAlert.peer.name}</div>
-              <div className="text-[11px] text-white/90 truncate">{messageAlert.text}</div>
+              <div className="text-xs font-bold truncate">
+                {messageAlert.peer.name}
+              </div>
+              <div className="text-[11px] text-white/90 truncate">
+                {messageAlert.text}
+              </div>
             </div>
           </button>
-          <button type="button" onClick={() => setMessageAlert(null)} className="text-white/80 hover:text-white">
+          <button
+            type="button"
+            onClick={() => setMessageAlert(null)}
+            className="text-white/80 hover:text-white"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Üst / Ana Gövde */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* SOL PANEL (Sohbet Listesi) */}
         <aside
           className={`${
             dmPeer ? "hidden md:flex" : "flex"
           } flex-col w-full md:w-[340px] lg:w-[380px] shrink-0 ${tg.panel} border-r ${tg.divider}`}
         >
-          {/* Üst Telegram Bar */}
-          <header className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header}`}>
+          <header
+            className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header}`}
+          >
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -936,20 +955,25 @@ export default function App() {
                 className="p-2 rounded-full hover:bg-white/10 transition"
                 title="Davet Bağlantısını Kopyala"
               >
-                {copiedInvite ? <Check className="w-5 h-5 text-emerald-300" /> : <Share2 className="w-5 h-5" />}
+                {copiedInvite ? (
+                  <Check className="w-5 h-5 text-emerald-300" />
+                ) : (
+                  <Share2 className="w-5 h-5" />
+                )}
               </button>
             </div>
           </header>
 
-          {/* Arama Çubuğu */}
           <div className={`p-2.5 border-b ${tg.divider}`}>
-            <div className={`flex items-center gap-2 px-3 py-2 rounded-full ${tg.input}`}>
+            <div
+              className={`flex items-center gap-2 px-3 py-2 rounded-full ${tg.input}`}
+            >
               <Search className={`w-4 h-4 shrink-0 ${tg.muted}`} />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Arkadaş ara..."
+                placeholder="Ara..."
                 className="w-full bg-transparent text-sm outline-none"
               />
               {searchQuery && (
@@ -960,18 +984,15 @@ export default function App() {
             </div>
           </div>
 
-          {/* Kişi / Sohbet Listesi */}
           <div className="flex-1 overflow-y-auto">
             {otherUsers.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-4">
-                <div className={`w-16 h-16 rounded-full flex items-center justify-center ${darkTheme ? "bg-[#202b36]" : "bg-[#e8f4fc]"}`}>
+                <div
+                  className={`w-16 h-16 rounded-full flex items-center justify-center ${
+                    darkTheme ? "bg-[#202b36]" : "bg-[#e8f4fc]"
+                  }`}
+                >
                   <Users className={`w-8 h-8 ${tg.accentText}`} />
-                </div>
-                <div className="space-y-1">
-                  <p className="font-semibold text-sm">Şu an kimse çevrimiçi değil</p>
-                  <p className={`text-xs ${tg.muted}`}>
-                    Bağlantıyı kankalarına gönder, anında yazışmaya başla.
-                  </p>
                 </div>
                 <button
                   type="button"
@@ -979,7 +1000,7 @@ export default function App() {
                   className={`px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 shadow ${tg.accent}`}
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  <span>{copiedInvite ? "Kopyalandı!" : "Davet Linkini Kopyala"}</span>
+                  <span>{copiedInvite ? "Kopyalandı" : "Bağlantıyı Kopyala"}</span>
                 </button>
               </div>
             ) : (
@@ -1010,23 +1031,35 @@ export default function App() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold text-sm truncate">{peer.name}</span>
+                          <span className="font-semibold text-sm truncate">
+                            {peer.name}
+                          </span>
                           {peer.isAdmin && (
                             <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
                               FD
                             </span>
                           )}
                         </div>
-                        <span className={`text-[11px] shrink-0 ${isSelected && darkTheme ? "text-white/80" : tg.muted}`}>
-                          {lastMsg ? formatClock(lastMsg.ts) : "çevrimiçi"}
+                        <span
+                          className={`text-[11px] shrink-0 ${
+                            isSelected && darkTheme ? "text-white/80" : tg.muted
+                          }`}
+                        >
+                          {lastMsg ? formatClock(lastMsg.ts) : ""}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <p className={`text-xs truncate ${isSelected && darkTheme ? "text-white/80" : tg.muted}`}>
+                        <p
+                          className={`text-xs truncate ${
+                            isSelected && darkTheme ? "text-white/80" : tg.muted
+                          }`}
+                        >
                           {lastMsg
-                            ? `${lastMsg.senderId === myId ? "Sen: " : ""}${lastMsg.text}`
-                            : peer.statusText || "Sohbet başlatmak için dokun"}
+                            ? `${lastMsg.senderId === myId ? "Sen: " : ""}${
+                                lastMsg.text
+                              }`
+                            : ""}
                         </p>
                         {unread > 0 && (
                           <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#2481cc] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
@@ -1042,7 +1075,6 @@ export default function App() {
           </div>
         </aside>
 
-        {/* SAĞ PANEL (Aktif Sohbet Ekranı) */}
         <main
           className={`${
             dmPeer ? "flex" : "hidden md:flex"
@@ -1050,8 +1082,9 @@ export default function App() {
         >
           {dmPeer ? (
             <>
-              {/* Sohbet Üst Bar */}
-              <header className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}>
+              <header
+                className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
+              >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
@@ -1073,7 +1106,7 @@ export default function App() {
                       {dmPeer.name}
                     </div>
                     <div className="text-[11px] text-white/75 truncate leading-tight">
-                      {autoClearOnClose ? "kapatınca sil açık" : "çevrimiçi"}
+                      {autoClearOnClose ? "kapatınca sil" : ""}
                     </div>
                   </div>
                 </div>
@@ -1084,7 +1117,7 @@ export default function App() {
                       type="button"
                       onClick={() => handleBanUser(dmPeer)}
                       className="p-2 rounded-full hover:bg-white/10 transition text-rose-300"
-                      title="Kullanıcıyı Banla"
+                      title="Engelle"
                     >
                       <Ban className="w-4 h-4" />
                     </button>
@@ -1095,7 +1128,7 @@ export default function App() {
                       deleteThreadByKey(buildDmThreadKey(myId, dmPeer.id), dmPeer.name)
                     }
                     className="p-2 rounded-full hover:bg-white/10 transition"
-                    title="Sohbeti Temizle"
+                    title="Temizle"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1103,19 +1136,24 @@ export default function App() {
                     type="button"
                     onClick={handleCloseDm}
                     className="p-2 rounded-full hover:bg-white/10 transition hidden md:block"
-                    title="Sohbeti Kapat"
+                    title="Kapat"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               </header>
 
-              {/* Mesaj Alanı */}
               <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2">
                 {dmMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
-                    <div className={`px-4 py-2 rounded-2xl text-xs shadow-sm ${darkTheme ? "bg-[#182533] text-[#7f91a4]" : "bg-white/80 text-[#556]"}`}>
-                      Henüz mesaj yok. İlk mesajı yazabilirsin.
+                    <div
+                      className={`px-4 py-2 rounded-2xl text-xs shadow-sm ${
+                        darkTheme
+                          ? "bg-[#182533] text-[#7f91a4]"
+                          : "bg-white/80 text-[#556]"
+                      }`}
+                    >
+                      Mesaj yok
                     </div>
                   </div>
                 ) : (
@@ -1133,7 +1171,9 @@ export default function App() {
                               : `${tg.msgIn} rounded-bl-sm`
                           }`}
                         >
-                          <div className="break-words whitespace-pre-wrap">{m.text}</div>
+                          <div className="break-words whitespace-pre-wrap">
+                            {m.text}
+                          </div>
                           <div
                             className={`flex items-center justify-end gap-1 text-[10px] mt-0.5 ${
                               mine
@@ -1154,7 +1194,6 @@ export default function App() {
                 <div ref={dmBottomRef} />
               </div>
 
-              {/* Mesaj Yazma Barı */}
               <form
                 onSubmit={handleSendDm}
                 className={`p-2.5 sm:px-4 flex items-center gap-2 border-t ${tg.divider} ${tg.panel}`}
@@ -1180,22 +1219,20 @@ export default function App() {
               <div className="w-16 h-16 rounded-full bg-black/20 flex items-center justify-center">
                 <MessageSquare className="w-8 h-8 text-white/70" />
               </div>
-              <div className={`px-4 py-1.5 rounded-full text-xs font-medium ${darkTheme ? "bg-[#182533] text-[#7f91a4]" : "bg-white/70 text-[#456]"}`}>
-                Sohbet başlatmak için soldan bir kişi seç
-              </div>
             </div>
           )}
         </main>
       </div>
 
-      {/* SOL AÇILIR MENÜ (TELEGRAM DRAWER) */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
             className="fixed inset-0 bg-black/50"
             onClick={() => setDrawerOpen(false)}
           />
-          <div className={`relative w-72 max-w-[82%] h-full ${tg.panel} shadow-2xl flex flex-col z-10`}>
+          <div
+            className={`relative w-72 max-w-[82%] h-full ${tg.panel} shadow-2xl flex flex-col z-10`}
+          >
             <div className={`p-5 ${tg.header} space-y-3`}>
               <div className="flex items-center justify-between">
                 <div
@@ -1211,7 +1248,11 @@ export default function App() {
                   className="p-2 rounded-full bg-white/10 hover:bg-white/20"
                   title="Tema Değiştir"
                 >
-                  {darkTheme ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                  {darkTheme ? (
+                    <Sun className="w-4 h-4" />
+                  ) : (
+                    <Moon className="w-4 h-4" />
+                  )}
                 </button>
               </div>
               <div>
@@ -1219,21 +1260,23 @@ export default function App() {
                   {isFdAdmin ? "FD" : nickname.trim()}
                   {isFdAdmin && (
                     <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
-                      YÖNETİCİ
+                      FD
                     </span>
                   )}
                 </div>
-                <div className="text-xs text-white/75 truncate">
-                  {statusText.trim() || `${totalOnline} çevrimiçi`}
+                <div className="text-xs text-white/75">
+                  {totalOnline} aktif
                 </div>
               </div>
             </div>
 
             <div className="flex-1 py-2 space-y-1 text-sm">
-              <label className={`w-full px-5 py-3 flex items-center justify-between cursor-pointer ${tg.hover}`}>
+              <label
+                className={`w-full px-5 py-3 flex items-center justify-between cursor-pointer ${tg.hover}`}
+              >
                 <span className="flex items-center gap-3 font-medium">
                   <Trash2 className={`w-4 h-4 ${tg.muted}`} />
-                  Kapatınca sohbeti sil
+                  Kapatınca sil
                 </span>
                 <input
                   type="checkbox"
@@ -1253,7 +1296,7 @@ export default function App() {
                   className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
                 >
                   <Shield className="w-4 h-4 text-amber-400" />
-                  <span>FD Yönetim Paneli</span>
+                  <span>FD Yönetim</span>
                 </button>
               )}
 
@@ -1266,7 +1309,7 @@ export default function App() {
                 className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
               >
                 <Share2 className={`w-4 h-4 ${tg.muted}`} />
-                <span>Arkadaş Davet Et</span>
+                <span>Bağlantıyı Kopyala</span>
               </button>
 
               <button
@@ -1279,7 +1322,7 @@ export default function App() {
                 ) : (
                   <Moon className={`w-4 h-4 ${tg.muted}`} />
                 )}
-                <span>{darkTheme ? "Açık Temaya Geç" : "Koyu Temaya Geç"}</span>
+                <span>{darkTheme ? "Açık Tema" : "Koyu Tema"}</span>
               </button>
 
               <div className={`my-2 border-t ${tg.divider}`} />
@@ -1290,21 +1333,24 @@ export default function App() {
                 className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left text-rose-400 ${tg.hover}`}
               >
                 <LogOut className="w-4 h-4" />
-                <span>Çıkış Yap</span>
+                <span>Çıkış</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* FD YÖNETİM MODAL */}
       {isFdAdmin && showAdminModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className={`w-full max-w-md ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden flex flex-col max-h-[85vh]`}>
-            <div className={`px-4 py-3.5 ${tg.header} flex items-center justify-between`}>
+          <div
+            className={`w-full max-w-md ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden flex flex-col max-h-[85vh]`}
+          >
+            <div
+              className={`px-4 py-3.5 ${tg.header} flex items-center justify-between`}
+            >
               <div className="flex items-center gap-2 font-bold text-sm">
                 <Shield className="w-4 h-4 text-amber-300" />
-                <span>FD Yönetim Paneli</span>
+                <span>FD Yönetim</span>
               </div>
               <button
                 type="button"
@@ -1315,12 +1361,16 @@ export default function App() {
               </button>
             </div>
 
-            <div className={`grid grid-cols-3 text-xs font-semibold border-b ${tg.divider}`}>
+            <div
+              className={`grid grid-cols-3 text-xs font-semibold border-b ${tg.divider}`}
+            >
               <button
                 type="button"
                 onClick={() => setAdminTab("chats")}
                 className={`py-2.5 border-b-2 transition ${
-                  adminTab === "chats" ? "border-[#2481cc] text-[#2481cc]" : `border-transparent ${tg.muted}`
+                  adminTab === "chats"
+                    ? "border-[#2481cc] text-[#2481cc]"
+                    : `border-transparent ${tg.muted}`
                 }`}
               >
                 Sohbetler ({dmMetaList.length})
@@ -1329,7 +1379,9 @@ export default function App() {
                 type="button"
                 onClick={() => setAdminTab("logins")}
                 className={`py-2.5 border-b-2 transition ${
-                  adminTab === "logins" ? "border-[#2481cc] text-[#2481cc]" : `border-transparent ${tg.muted}`
+                  adminTab === "logins"
+                    ? "border-[#2481cc] text-[#2481cc]"
+                    : `border-transparent ${tg.muted}`
                 }`}
               >
                 Son 24s ({last24hLogins.length})
@@ -1338,10 +1390,12 @@ export default function App() {
                 type="button"
                 onClick={() => setAdminTab("bans")}
                 className={`py-2.5 border-b-2 transition ${
-                  adminTab === "bans" ? "border-[#2481cc] text-[#2481cc]" : `border-transparent ${tg.muted}`
+                  adminTab === "bans"
+                    ? "border-[#2481cc] text-[#2481cc]"
+                    : `border-transparent ${tg.muted}`
                 }`}
               >
-                Banlı ({Object.keys(bannedUsers).length})
+                Engelli ({Object.keys(bannedUsers).length})
               </button>
             </div>
 
@@ -1354,29 +1408,36 @@ export default function App() {
                       onClick={handleClearAllThreads}
                       className="w-full py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold mb-2"
                     >
-                      Tüm DM Sohbetlerini Temizle
+                      Tümünü Temizle
                     </button>
                   )}
                   {dmMetaList.length === 0 ? (
                     <p className={`text-xs text-center py-8 ${tg.muted}`}>
-                      Veritabanında aktif DM kaydı yok.
+                      Kayıt yok
                     </p>
                   ) : (
                     dmMetaList.map((item) => (
                       <div
                         key={item.threadKey}
-                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"}`}
+                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                          darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
+                        }`}
                       >
                         <div className="min-w-0">
-                          <div className="font-bold truncate">{formatThreadLabel(item.threadKey)}</div>
+                          <div className="font-bold truncate">
+                            {formatThreadLabel(item.threadKey)}
+                          </div>
                           <div className={`text-[11px] ${tg.muted}`}>
-                            {item.count} mesaj • {formatRelativeTime(item.lastTs)}
+                            {item.count} • {formatRelativeTime(item.lastTs)}
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() =>
-                            deleteThreadByKey(item.threadKey, formatThreadLabel(item.threadKey))
+                            deleteThreadByKey(
+                              item.threadKey,
+                              formatThreadLabel(item.threadKey)
+                            )
                           }
                           className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold shrink-0"
                         >
@@ -1388,10 +1449,10 @@ export default function App() {
                 </>
               )}
 
-              {adminTab === "logins" && (
-                last24hLogins.length === 0 ? (
+              {adminTab === "logins" &&
+                (last24hLogins.length === 0 ? (
                   <p className={`text-xs text-center py-8 ${tg.muted}`}>
-                    Son 24 saatte giriş kaydı yok.
+                    Kayıt yok
                   </p>
                 ) : (
                   last24hLogins.map((entry) => {
@@ -1400,15 +1461,23 @@ export default function App() {
                     return (
                       <div
                         key={entry.id}
-                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"}`}
+                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                          darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
+                        }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${online ? "bg-emerald-500" : "bg-slate-400"}`} />
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              online ? "bg-emerald-500" : "bg-slate-400"
+                            }`}
+                          />
                           <div className="min-w-0">
                             <div className="font-bold truncate">{entry.name}</div>
-                            <div className={`text-[11px] flex items-center gap-1 ${tg.muted}`}>
+                            <div
+                              className={`text-[11px] flex items-center gap-1 ${tg.muted}`}
+                            >
                               <Clock className="w-3 h-3" />
-                              {formatRelativeTime(entry.lastLoginAt)} önce
+                              {formatRelativeTime(entry.lastLoginAt)}
                             </div>
                           </div>
                         </div>
@@ -1418,25 +1487,26 @@ export default function App() {
                             onClick={() => handleBanUser(entry)}
                             className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0"
                           >
-                            Banla
+                            Engelle
                           </button>
                         )}
                       </div>
                     );
                   })
-                )
-              )}
+                ))}
 
-              {adminTab === "bans" && (
-                Object.keys(bannedUsers).length === 0 ? (
+              {adminTab === "bans" &&
+                (Object.keys(bannedUsers).length === 0 ? (
                   <p className={`text-xs text-center py-8 ${tg.muted}`}>
-                    Engelli kullanıcı yok.
+                    Kayıt yok
                   </p>
                 ) : (
                   Object.values(bannedUsers).map((b) => (
                     <div
                       key={b.id}
-                      className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"}`}
+                      className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                        darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
+                      }`}
                     >
                       <span className="font-bold truncate">{b.name}</span>
                       <button
@@ -1448,8 +1518,7 @@ export default function App() {
                       </button>
                     </div>
                   ))
-                )
-              )}
+                ))}
             </div>
           </div>
         </div>
