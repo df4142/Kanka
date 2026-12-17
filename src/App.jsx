@@ -306,7 +306,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(""), 2800);
+    const t = setTimeout(() => setToast(""), 2600);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -554,9 +554,11 @@ export default function App() {
         Date.now()
       );
 
-      const active = entries.filter(
-        (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
-      );
+      const active = entries.filter((m) => {
+        const notExpired = !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS;
+        const hiddenForMe = Boolean(m?.deletedFor && m.deletedFor[myId]);
+        return notExpired && !hiddenForMe;
+      });
       setSecretMessages(active.slice(-150));
     });
 
@@ -573,7 +575,7 @@ export default function App() {
       unsubMsgs();
       unsubNotices();
     };
-  }, [entered, secretUnlocked, nowTick]);
+  }, [entered, secretUnlocked, myId, nowTick]);
 
   useEffect(() => {
     if (secretUnlocked && secretBottomRef.current) {
@@ -712,9 +714,11 @@ export default function App() {
           Date.now()
         );
 
-        const validEntries = entries.filter(
-          (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
-        );
+        const validEntries = entries.filter((m) => {
+          const notExpired = !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS;
+          const hiddenForMe = Boolean(m?.deletedFor && m.deletedFor[myId]);
+          return notExpired && !hiddenForMe;
+        });
 
         if (validEntries.length > 0) {
           const last = validEntries[validEntries.length - 1];
@@ -785,9 +789,11 @@ export default function App() {
         entries,
         Date.now()
       );
-      const active = entries.filter(
-        (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
-      );
+      const active = entries.filter((m) => {
+        const notExpired = !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS;
+        const hiddenForMe = Boolean(m?.deletedFor && m.deletedFor[myId]);
+        return notExpired && !hiddenForMe;
+      });
       setDmMessages(active.slice(-150));
     });
 
@@ -983,12 +989,12 @@ export default function App() {
       setSecretPassInput("");
       setSecretPassConfirm("");
       setSecretError("");
-      setToast("Özel alan şifresi ayarlandı ve giriş yapıldı.");
+      setToast("Şifre güncellendi.");
       return;
     }
 
     if (incomingHash !== storedSecretAuth.passwordHash) {
-      setSecretError("Hatalı özel şifre.");
+      setSecretError("Hatalı şifre.");
       return;
     }
 
@@ -998,7 +1004,6 @@ export default function App() {
     setSecretPassInput("");
     setSecretPassConfirm("");
     setSecretError("");
-    setToast("Özel alana giriş yapıldı.");
   }
 
   function handleSendSecretMsg(e) {
@@ -1026,13 +1031,21 @@ export default function App() {
   function handleDeleteSecretMsg(msg) {
     if (!msg) return;
     const key = msg.fbKey || msg.id;
+    const isUnderOneHour = !msg.ts || Date.now() - Number(msg.ts) < ONE_HOUR_MS;
     if (key && dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/secret_room/messages/${key}`));
+      if (isUnderOneHour) {
+        set(
+          ref(dbRef.current, `${DB_ROOT}/secret_room/messages/${key}/deletedFor/${myId}`),
+          true
+        );
+      } else {
+        remove(ref(dbRef.current, `${DB_ROOT}/secret_room/messages/${key}`));
+      }
     }
     setSecretMessages((prev) =>
       prev.filter((item) => (item.fbKey || item.id) !== key)
     );
-    setToast("Özel mesaj silindi.");
+    setToast("Mesaj silindi.");
   }
 
   function handleClearSecretRoom() {
@@ -1042,15 +1055,23 @@ export default function App() {
     }
     setSecretMessages([]);
     setSecretExpiredCount(0);
-    setToast("Özel mesajların tamamı temizlendi.");
+    setToast("Temizlendi.");
   }
 
   function handleDeleteSingleMessage(msg) {
     if (!dmPeer || !dmPeer.id || !msg) return;
     const threadKey = buildDmThreadKey(myId, dmPeer.id);
     const key = msg.fbKey || msg.id;
+    const isUnderOneHour = !msg.ts || Date.now() - Number(msg.ts) < ONE_HOUR_MS;
     if (key && dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}`));
+      if (isUnderOneHour) {
+        set(
+          ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}/deletedFor/${myId}`),
+          true
+        );
+      } else {
+        remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}`));
+      }
     }
     setDmMessages((prev) =>
       prev.filter((item) => (item.fbKey || item.id) !== key)
@@ -1171,8 +1192,8 @@ export default function App() {
 
   if (!entered) {
     return (
-      <div className={`min-h-screen ${tg.bg} flex flex-col justify-between p-4`}>
-        <header className="w-full max-w-md mx-auto flex items-center justify-between pt-1">
+      <div className={`min-h-[100dvh] ${tg.bg} flex flex-col justify-between p-3.5`}>
+        <header className="w-full max-w-md mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Lock className={`w-4 h-4 ${tg.accentText}`} />
             <span className="font-bold text-sm tracking-wide uppercase">
@@ -1195,11 +1216,11 @@ export default function App() {
 
         <main className="w-full max-w-sm mx-auto my-auto">
           <div
-            className={`${tg.panel} rounded-2xl shadow-xl border ${tg.divider} p-6 space-y-5`}
+            className={`${tg.panel} rounded-2xl shadow-xl border ${tg.divider} p-5 space-y-4`}
           >
-            <div className="flex items-center gap-3 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-3 pb-2.5 border-b border-white/10">
               <div
-                className={`w-11 h-11 rounded-xl flex items-center justify-center ${
+                className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                   darkTheme
                     ? "bg-[#1e3a5f] text-sky-300"
                     : "bg-[#eef2f6] text-[#1e3a5f]"
@@ -1208,13 +1229,13 @@ export default function App() {
                 <Lock className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-lg font-bold tracking-tight">kanka</h1>
+                <h1 className="text-base font-bold tracking-tight">kanka</h1>
                 <p className={`text-xs ${tg.muted}`}>Kullanıcı Girişi</p>
               </div>
             </div>
 
-            <form onSubmit={handleEnter} className="space-y-4">
-              <div className="space-y-1.5">
+            <form onSubmit={handleEnter} className="space-y-3.5">
+              <div className="space-y-1">
                 <label className={`block text-xs font-semibold ${tg.muted}`}>
                   Kullanıcı Adı
                 </label>
@@ -1228,11 +1249,11 @@ export default function App() {
                     if (loginError) setLoginError("");
                   }}
                   placeholder="Kullanıcı adınız"
-                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
+                  className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label className={`block text-xs font-semibold ${tg.muted}`}>
                   Şifre
                 </label>
@@ -1245,7 +1266,7 @@ export default function App() {
                     if (loginError) setLoginError("");
                   }}
                   placeholder="••••••••"
-                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
+                  className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
                 />
               </div>
 
@@ -1257,7 +1278,7 @@ export default function App() {
 
               <button
                 type="submit"
-                className={`w-full py-3 rounded-lg font-semibold text-sm shadow transition ${tg.accent}`}
+                className={`w-full py-2.5 rounded-lg font-semibold text-sm shadow transition ${tg.accent}`}
               >
                 Giriş Yap
               </button>
@@ -1273,19 +1294,19 @@ export default function App() {
   }
 
   return (
-    <div className={`h-screen w-screen overflow-hidden flex flex-col ${tg.bg}`}>
+    <div className={`h-[100dvh] w-full overflow-hidden flex flex-col ${tg.bg}`}>
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] bg-black/80 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg">
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[70] bg-black/80 text-white text-xs font-medium px-3.5 py-1.5 rounded-full shadow-lg">
           {toast}
         </div>
       )}
 
       {messageAlert && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-md bg-[#2481cc] text-white rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-3">
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-md bg-[#2481cc] text-white rounded-2xl px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => openDm(messageAlert.peer)}
-            className="flex items-center gap-3 min-w-0 flex-1 text-left"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
           >
             <Bell className="w-4 h-4 shrink-0 text-amber-200" />
             <div className="min-w-0">
@@ -1307,61 +1328,61 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1 flex overflow-hidden relative">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <aside
           className={`${
             hasRightPaneActive ? "hidden md:flex" : "flex"
           } flex-col w-full md:w-[340px] lg:w-[380px] shrink-0 ${tg.panel} border-r ${tg.divider}`}
         >
           <header
-            className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header}`}
+            className={`h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 ${tg.header}`}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="p-2 rounded-full hover:bg-white/10 transition"
+                className="p-1.5 rounded-full hover:bg-white/10 transition"
                 title="Menü"
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <span className="font-bold text-lg tracking-tight">kanka</span>
+              <span className="font-bold text-base tracking-tight">kanka</span>
               {isFdAdmin && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-black">
+                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">
                   FD
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               {isFdAdmin && (
                 <button
                   type="button"
                   onClick={() => setShowAdminModal(true)}
-                  className="p-2 rounded-full hover:bg-white/10 transition"
+                  className="p-1.5 rounded-full hover:bg-white/10 transition"
                   title="FD Yönetim"
                 >
-                  <Shield className="w-5 h-5 text-amber-300" />
+                  <Shield className="w-4 h-4 text-amber-300" />
                 </button>
               )}
               <button
                 type="button"
                 onClick={handleCopyInvite}
-                className="p-2 rounded-full hover:bg-white/10 transition"
+                className="p-1.5 rounded-full hover:bg-white/10 transition"
                 title="Bağlantıyı Kopyala"
               >
                 {copiedInvite ? (
-                  <Check className="w-5 h-5 text-emerald-300" />
+                  <Check className="w-4 h-4 text-emerald-300" />
                 ) : (
-                  <Share2 className="w-5 h-5" />
+                  <Share2 className="w-4 h-4" />
                 )}
               </button>
             </div>
           </header>
 
-          <div className={`p-2.5 border-b ${tg.divider}`}>
+          <div className={`p-2 border-b ${tg.divider}`}>
             <div
-              className={`flex items-center gap-2 px-3 py-2 rounded-full ${tg.input}`}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${tg.input}`}
             >
               <Search className={`w-4 h-4 shrink-0 ${tg.muted}`} />
               <input
@@ -1369,7 +1390,7 @@ export default function App() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Ara..."
-                className="w-full bg-transparent text-sm outline-none"
+                className="w-full bg-transparent text-xs outline-none"
               />
               {searchQuery && (
                 <button type="button" onClick={() => setSearchQuery("")}>
@@ -1379,20 +1400,20 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto">
             {knownPeers.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-4">
+              <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-3">
                 <div
-                  className={`w-16 h-16 rounded-full flex items-center justify-center ${
+                  className={`w-14 h-14 rounded-full flex items-center justify-center ${
                     darkTheme ? "bg-[#202b36]" : "bg-[#e8f4fc]"
                   }`}
                 >
-                  <Users className={`w-8 h-8 ${tg.accentText}`} />
+                  <Users className={`w-7 h-7 ${tg.accentText}`} />
                 </div>
                 <button
                   type="button"
                   onClick={handleCopyInvite}
-                  className={`px-5 py-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-2 shadow ${tg.accent}`}
+                  className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 shadow ${tg.accent}`}
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   <span>{copiedInvite ? "Kopyalandı" : "Bağlantıyı Kopyala"}</span>
@@ -1412,20 +1433,20 @@ export default function App() {
                     key={peer.id}
                     type="button"
                     onClick={() => openDm(peer)}
-                    className={`w-full px-3.5 py-3 flex items-center gap-3 text-left transition border-b ${tg.divider} ${
+                    className={`w-full px-3 py-2.5 flex items-center gap-2.5 text-left transition border-b ${tg.divider} ${
                       isSelected ? tg.activeRow : tg.hover
                     }`}
                   >
                     <div className="relative shrink-0">
                       <div
-                        className={`w-12 h-12 rounded-full ${getAvatarColor(
+                        className={`w-11 h-11 rounded-full ${getAvatarColor(
                           peer.name
-                        )} flex items-center justify-center text-white font-bold text-sm shadow-sm`}
+                        )} flex items-center justify-center text-white font-bold text-xs shadow-sm`}
                       >
                         {getInitials(peer.name)}
                       </div>
                       <span
-                        className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-[#17212b] ${
+                        className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#17212b] ${
                           peer.isOnline ? "bg-emerald-500" : "bg-slate-400"
                         }`}
                       />
@@ -1467,7 +1488,7 @@ export default function App() {
                             : presenceLabel}
                         </p>
                         {unread > 0 && (
-                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#2481cc] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                          <span className="min-w-[18px] h-4 px-1 rounded-full bg-[#2481cc] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
                             {unread}
                           </span>
                         )}
@@ -1490,40 +1511,37 @@ export default function App() {
         <main
           className={`${
             hasRightPaneActive ? "flex" : "hidden md:flex"
-          } flex-1 flex-col h-full ${tg.chatBg}`}
+          } flex-1 min-h-0 flex-col ${tg.chatBg}`}
         >
           {secretUnlocked ? (
             <>
               <header
-                className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
+                className={`h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={() => setSecretUnlocked(false)}
                     className="p-1.5 rounded-full hover:bg-white/10 transition md:hidden"
                     title="Geri"
                   >
-                    <ArrowLeft className="w-5 h-5" />
+                    <ArrowLeft className="w-4 h-4" />
                   </button>
-                  <div className="w-9 h-9 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-[#2481cc] text-white flex items-center justify-center font-bold shrink-0">
                     <KeyRound className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="font-bold text-sm truncate leading-tight">
-                      Özel
-                    </div>
-                    <div className="text-[11px] text-white/75 truncate leading-tight">
-                      1 saat içinde otomatik silinir
+                      Şifre Ayarları
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={handleClearSecretRoom}
-                    className="p-2 rounded-full hover:bg-white/10 transition"
+                    className="p-1.5 rounded-full hover:bg-white/10 transition"
                     title="Tümünü Temizle"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1531,7 +1549,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setSecretUnlocked(false)}
-                    className="p-2 rounded-full hover:bg-white/10 transition"
+                    className="p-1.5 rounded-full hover:bg-white/10 transition"
                     title="Kapat"
                   >
                     <X className="w-4 h-4" />
@@ -1539,7 +1557,7 @@ export default function App() {
                 </div>
               </header>
 
-              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5">
+              <div className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-2.5 space-y-2">
                 {secretExpiredCount > 0 && (
                   <div className="flex justify-center">
                     <div
@@ -1557,13 +1575,13 @@ export default function App() {
                 {secretMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <div
-                      className={`px-4 py-2 rounded-2xl text-xs shadow-sm ${
+                      className={`px-3.5 py-1.5 rounded-2xl text-xs shadow-sm ${
                         darkTheme
                           ? "bg-[#182533] text-[#7f91a4]"
                           : "bg-white/80 text-[#556]"
                       }`}
                     >
-                      Özel mesaj yok
+                      Mesaj yok
                     </div>
                   </div>
                 ) : (
@@ -1582,7 +1600,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleDeleteSecretMsg(m)}
-                          className={`p-1.5 rounded-full transition opacity-70 hover:opacity-100 ${
+                          className={`p-1 rounded-full transition opacity-70 hover:opacity-100 ${
                             mine ? "order-1" : "order-2"
                           } ${
                             darkTheme
@@ -1597,7 +1615,7 @@ export default function App() {
                         <div
                           className={`${
                             mine ? "order-2" : "order-1"
-                          } max-w-[78%] sm:max-w-[65%] px-3.5 py-2 rounded-2xl shadow-sm text-sm leading-relaxed ${
+                          } max-w-[78%] sm:max-w-[65%] px-3 py-1.5 rounded-2xl shadow-sm text-sm leading-snug ${
                             mine
                               ? `${tg.msgOut} rounded-br-sm`
                               : `${tg.msgIn} rounded-bl-sm`
@@ -1633,19 +1651,19 @@ export default function App() {
 
               <form
                 onSubmit={handleSendSecretMsg}
-                className={`p-2.5 sm:px-4 flex items-center gap-2 border-t ${tg.divider} ${tg.panel}`}
+                className={`p-2 sm:px-3.5 flex items-center gap-2 shrink-0 border-t ${tg.divider} ${tg.panel}`}
               >
                 <input
                   type="text"
                   value={secretInput}
                   onChange={(e) => setSecretInput(e.target.value)}
-                  placeholder="Özel mesaj yaz..."
-                  className={`flex-1 px-4 py-2.5 rounded-full text-sm outline-none ${tg.input}`}
+                  placeholder="Mesaj yaz..."
+                  className={`flex-1 px-3.5 py-2 rounded-full text-sm outline-none ${tg.input}`}
                 />
                 <button
                   type="submit"
                   disabled={!secretInput.trim()}
-                  className="w-10 h-10 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition shadow"
+                  className="w-9 h-9 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition shadow"
                 >
                   <Send className="w-4 h-4 -ml-0.5" />
                 </button>
@@ -1654,19 +1672,19 @@ export default function App() {
           ) : dmPeer ? (
             <>
               <header
-                className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
+                className={`h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={handleCloseDm}
                     className="p-1.5 rounded-full hover:bg-white/10 transition md:hidden"
                     title="Geri"
                   >
-                    <ArrowLeft className="w-5 h-5" />
+                    <ArrowLeft className="w-4 h-4" />
                   </button>
                   <div
-                    className={`w-9 h-9 rounded-full ${getAvatarColor(
+                    className={`w-8 h-8 rounded-full ${getAvatarColor(
                       dmPeer.name
                     )} flex items-center justify-center text-white font-bold text-xs shrink-0`}
                   >
@@ -1681,7 +1699,7 @@ export default function App() {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-white/75 truncate leading-tight">
+                    <div className="text-[10px] text-white/75 truncate leading-tight">
                       {dmPeer.isOnline
                         ? `çevrimiçi (${formatClock(dmPeer.lastOnlineAt)})`
                         : `son çevrimiçi: ${formatClock(dmPeer.lastOnlineAt)}`}
@@ -1690,12 +1708,12 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 shrink-0">
                   {isFdAdmin && !dmPeer.isAdmin && (
                     <button
                       type="button"
                       onClick={() => handleBanUser(dmPeer)}
-                      className="p-2 rounded-full hover:bg-white/10 transition text-rose-300"
+                      className="p-1.5 rounded-full hover:bg-white/10 transition text-rose-300"
                       title="Engelle"
                     >
                       <Ban className="w-4 h-4" />
@@ -1706,7 +1724,7 @@ export default function App() {
                     onClick={() =>
                       deleteThreadByKey(buildDmThreadKey(myId, dmPeer.id), dmPeer.name)
                     }
-                    className="p-2 rounded-full hover:bg-white/10 transition"
+                    className="p-1.5 rounded-full hover:bg-white/10 transition"
                     title="Tümünü Sil"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1714,7 +1732,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleCloseDm}
-                    className="p-2 rounded-full hover:bg-white/10 transition hidden md:block"
+                    className="p-1.5 rounded-full hover:bg-white/10 transition hidden md:block"
                     title="Kapat"
                   >
                     <X className="w-4 h-4" />
@@ -1722,7 +1740,7 @@ export default function App() {
                 </div>
               </header>
 
-              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5">
+              <div className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-2.5 space-y-2">
                 {expiredNoticeCount > 0 && (
                   <div className="flex justify-center">
                     <div
@@ -1740,7 +1758,7 @@ export default function App() {
                 {dmMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <div
-                      className={`px-4 py-2 rounded-2xl text-xs shadow-sm ${
+                      className={`px-3.5 py-1.5 rounded-2xl text-xs shadow-sm ${
                         darkTheme
                           ? "bg-[#182533] text-[#7f91a4]"
                           : "bg-white/80 text-[#556]"
@@ -1762,7 +1780,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleDeleteSingleMessage(m)}
-                          className={`p-1.5 rounded-full transition opacity-70 hover:opacity-100 ${
+                          className={`p-1 rounded-full transition opacity-70 hover:opacity-100 ${
                             mine ? "order-1" : "order-2"
                           } ${
                             darkTheme
@@ -1777,7 +1795,7 @@ export default function App() {
                         <div
                           className={`${
                             mine ? "order-2" : "order-1"
-                          } max-w-[78%] sm:max-w-[65%] px-3.5 py-2 rounded-2xl shadow-sm text-sm leading-relaxed ${
+                          } max-w-[78%] sm:max-w-[65%] px-3 py-1.5 rounded-2xl shadow-sm text-sm leading-snug ${
                             mine
                               ? `${tg.msgOut} rounded-br-sm`
                               : `${tg.msgIn} rounded-bl-sm`
@@ -1810,19 +1828,19 @@ export default function App() {
 
               <form
                 onSubmit={handleSendDm}
-                className={`p-2.5 sm:px-4 flex items-center gap-2 border-t ${tg.divider} ${tg.panel}`}
+                className={`p-2 sm:px-3.5 flex items-center gap-2 shrink-0 border-t ${tg.divider} ${tg.panel}`}
               >
                 <input
                   type="text"
                   value={dmInput}
                   onChange={(e) => setDmInput(e.target.value)}
                   placeholder="Mesaj yaz..."
-                  className={`flex-1 px-4 py-2.5 rounded-full text-sm outline-none ${tg.input}`}
+                  className={`flex-1 px-3.5 py-2 rounded-full text-sm outline-none ${tg.input}`}
                 />
                 <button
                   type="submit"
                   disabled={!dmInput.trim()}
-                  className="w-10 h-10 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition shadow"
+                  className="w-9 h-9 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition shadow"
                 >
                   <Send className="w-4 h-4 -ml-0.5" />
                 </button>
@@ -1830,14 +1848,15 @@ export default function App() {
             </>
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3">
-              <div className="w-16 h-16 rounded-full bg-black/20 flex items-center justify-center">
-                <MessageSquare className="w-8 h-8 text-white/70" />
+              <div className="w-14 h-14 rounded-full bg-black/20 flex items-center justify-center">
+                <MessageSquare className="w-7 h-7 text-white/70" />
               </div>
             </div>
           )}
         </main>
       </div>
 
+      {/* SOL MENÜ */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -1847,12 +1866,12 @@ export default function App() {
           <div
             className={`relative w-72 max-w-[82%] h-full ${tg.panel} shadow-2xl flex flex-col z-10`}
           >
-            <div className={`p-5 ${tg.header} space-y-3`}>
+            <div className={`p-4 ${tg.header} space-y-2.5`}>
               <div className="flex items-center justify-between">
                 <div
-                  className={`w-14 h-14 rounded-full ${getAvatarColor(
+                  className={`w-12 h-12 rounded-full ${getAvatarColor(
                     myDisplayNick
-                  )} flex items-center justify-center text-white font-bold text-lg shadow`}
+                  )} flex items-center justify-center text-white font-bold text-base shadow`}
                 >
                   {getInitials(myDisplayNick)}
                 </div>
@@ -1870,7 +1889,7 @@ export default function App() {
                 </button>
               </div>
               <div>
-                <div className="font-bold text-base flex items-center gap-1.5">
+                <div className="font-bold text-sm flex items-center gap-1.5">
                   {myDisplayNick}
                   {isFdAdmin && (
                     <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
@@ -1882,18 +1901,18 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex-1 py-2 space-y-1 text-sm">
+            <div className="flex-1 py-1.5 space-y-0.5 text-sm">
               <button
                 type="button"
                 onClick={handleOpenSecretMenu}
-                className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
+                className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left ${tg.hover}`}
               >
-                <KeyRound className="w-4 h-4 text-amber-400" />
-                <span>Özel</span>
+                <KeyRound className={`w-4 h-4 ${tg.muted}`} />
+                <span>Şifre Değiştir</span>
               </button>
 
               <label
-                className={`w-full px-5 py-3 flex items-center justify-between cursor-pointer ${tg.hover}`}
+                className={`w-full px-4 py-2.5 flex items-center justify-between cursor-pointer ${tg.hover}`}
               >
                 <span className="flex items-center gap-3 font-medium">
                   <Trash2 className={`w-4 h-4 ${tg.muted}`} />
@@ -1914,7 +1933,7 @@ export default function App() {
                     setDrawerOpen(false);
                     setShowAdminModal(true);
                   }}
-                  className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
+                  className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left ${tg.hover}`}
                 >
                   <Shield className="w-4 h-4 text-amber-400" />
                   <span>FD Yönetim</span>
@@ -1927,7 +1946,7 @@ export default function App() {
                   handleCopyInvite();
                   setDrawerOpen(false);
                 }}
-                className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
+                className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left ${tg.hover}`}
               >
                 <Share2 className={`w-4 h-4 ${tg.muted}`} />
                 <span>Bağlantıyı Kopyala</span>
@@ -1936,7 +1955,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDarkTheme((d) => !d)}
-                className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
+                className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left ${tg.hover}`}
               >
                 {darkTheme ? (
                   <Sun className="w-4 h-4 text-amber-300" />
@@ -1946,12 +1965,12 @@ export default function App() {
                 <span>{darkTheme ? "Açık Tema" : "Koyu Tema"}</span>
               </button>
 
-              <div className={`my-2 border-t ${tg.divider}`} />
+              <div className={`my-1.5 border-t ${tg.divider}`} />
 
               <button
                 type="button"
                 onClick={handleLogout}
-                className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left text-rose-400 ${tg.hover}`}
+                className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left text-rose-400 ${tg.hover}`}
               >
                 <LogOut className="w-4 h-4" />
                 <span>Çıkış</span>
@@ -1961,17 +1980,18 @@ export default function App() {
         </div>
       )}
 
+      {/* ŞİFRE EKRANI */}
       {secretModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
             className={`w-full max-w-sm ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden`}
           >
             <div
-              className={`px-4 py-3.5 ${tg.header} flex items-center justify-between`}
+              className={`px-4 py-3 ${tg.header} flex items-center justify-between`}
             >
               <div className="flex items-center gap-2 font-bold text-sm">
-                <KeyRound className="w-4 h-4 text-amber-300" />
-                <span>Özel — Şifre</span>
+                <KeyRound className="w-4 h-4" />
+                <span>Şifre Değiştir</span>
               </div>
               <button
                 type="button"
@@ -1985,8 +2005,8 @@ export default function App() {
             <form onSubmit={handleVerifySecretPass} className="p-4 space-y-3">
               <p className={`text-xs ${tg.muted}`}>
                 {storedSecretAuth && storedSecretAuth.passwordHash
-                  ? "Özel alana girmek için şifreyi yaz."
-                  : "Özel alan için ilk şifreyi belirle."}
+                  ? "Devam etmek için şifreyi gir."
+                  : "Yeni şifre belirle."}
               </p>
 
               <input
@@ -1998,7 +2018,7 @@ export default function App() {
                   if (secretError) setSecretError("");
                 }}
                 placeholder="Şifre (min 4 karakter)"
-                className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none ${tg.input}`}
+                className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none ${tg.input}`}
               />
 
               {(!storedSecretAuth || !storedSecretAuth.passwordHash) && (
@@ -2010,7 +2030,7 @@ export default function App() {
                     if (secretError) setSecretError("");
                   }}
                   placeholder="Şifreyi tekrar gir"
-                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none ${tg.input}`}
+                  className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none ${tg.input}`}
                 />
               )}
 
@@ -2024,20 +2044,21 @@ export default function App() {
                 type="submit"
                 className={`w-full py-2.5 rounded-lg text-sm font-semibold shadow ${tg.accent}`}
               >
-                Giriş Yap
+                Onayla
               </button>
             </form>
           </div>
         </div>
       )}
 
+      {/* FD YÖNETİM PANELİ */}
       {isFdAdmin && showAdminModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
-            className={`w-full max-w-md ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden flex flex-col max-h-[85vh]`}
+            className={`w-full max-w-md ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden flex flex-col max-h-[85dvh]`}
           >
             <div
-              className={`px-4 py-3.5 ${tg.header} flex items-center justify-between`}
+              className={`px-4 py-3 ${tg.header} flex items-center justify-between`}
             >
               <div className="flex items-center gap-2 font-bold text-sm">
                 <Shield className="w-4 h-4 text-amber-300" />
