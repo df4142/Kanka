@@ -65,6 +65,12 @@ function getInitials(name) {
   return clean.slice(0, 2).toUpperCase();
 }
 
+function normalizeNick(name) {
+  return String(name || "")
+    .trim()
+    .toLocaleLowerCase("tr");
+}
+
 function buildDmThreadKey(uidA, uidB) {
   return [String(uidA || ""), String(uidB || "")].sort().join("__");
 }
@@ -231,6 +237,8 @@ export default function App() {
 
   const isFdAdmin = entered && isReservedFdName(nickname) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
+  const myDisplayNick = isFdAdmin ? "FD" : nickname.trim();
+  const myNormalizedNick = normalizeNick(myDisplayNick);
 
   const tg = useMemo(() => {
     if (darkTheme) {
@@ -246,8 +254,8 @@ export default function App() {
           "bg-[#242f3d] text-white placeholder-[#708499] border border-[#2f3d4f]",
         muted: "text-[#7f91a4]",
         chatBg: "bg-[#0e1621]",
-        msgOut: "bg-[#2b5278] text-white",
-        msgIn: "bg-[#182533] text-[#f5f5f5]",
+        msgOut: "bg-[#2b87d1] text-white border border-[#4aa3eb]/40",
+        msgIn: "bg-[#263849] text-[#f5f5f5] border border-[#3a5268]/50",
         accent: "bg-[#1d4ed8] hover:bg-[#1e40af] text-white",
         accentText: "text-[#60a5fa]",
       };
@@ -264,8 +272,8 @@ export default function App() {
         "bg-[#f8fafc] text-[#111b21] placeholder-[#8292a0] border border-[#cbd5e1]",
       muted: "text-[#64748b]",
       chatBg: "bg-[#8db5c0]/30",
-      msgOut: "bg-[#effdde] text-[#111b21]",
-      msgIn: "bg-white text-[#111b21]",
+      msgOut: "bg-[#cdeffd] text-[#0c3547] border border-[#9adcf8]",
+      msgIn: "bg-[#efe9ff] text-[#281b4c] border border-[#d6cbfa]",
       accent: "bg-[#1e3a5f] hover:bg-[#172d4a] text-white",
       accentText: "text-[#1e3a5f]",
     };
@@ -384,9 +392,13 @@ export default function App() {
     const cleanNick = isReservedFdName(nickname) ? "FD" : nickname.trim();
     if (!cleanNick) return;
 
+    const profileKey = isReservedFdName(cleanNick)
+      ? "admin_fd"
+      : `${normalizeNick(cleanNick)}__${myId}`;
     const loginTs = Date.now();
     const profileEntry = {
-      id: myId,
+      id: profileKey,
+      ownerUid: myId,
       name: cleanNick,
       isAdmin: isFdAdmin,
       lastOnlineAt: loginTs,
@@ -394,19 +406,14 @@ export default function App() {
 
     setDirectoryMap((prev) => ({
       ...prev,
-      [myId]: { ...(prev[myId] || {}), ...profileEntry },
+      [profileKey]: { ...(prev[profileKey] || {}), ...profileEntry },
     }));
 
     if (dbRef.current) {
-      const userRef = ref(dbRef.current, `${DB_ROOT}/users/${myId}`);
-      const dirRef = ref(dbRef.current, `${DB_ROOT}/directory/${myId}`);
+      const userRef = ref(dbRef.current, `${DB_ROOT}/users/${profileKey}`);
+      const dirRef = ref(dbRef.current, `${DB_ROOT}/directory/${profileKey}`);
 
-      set(userRef, {
-        id: myId,
-        name: cleanNick,
-        isAdmin: isFdAdmin,
-        onlineAt: loginTs,
-      });
+      set(userRef, profileEntry);
       set(dirRef, profileEntry);
       onDisconnect(userRef).remove();
       onDisconnect(dirRef).update({ lastOnlineAt: Date.now() });
@@ -421,9 +428,10 @@ export default function App() {
             next[u.id] = {
               ...(next[u.id] || {}),
               id: u.id,
+              ownerUid: u.ownerUid || u.id,
               name: u.name,
-              isAdmin: Boolean(u.isAdmin),
-              lastOnlineAt: u.onlineAt || next[u.id]?.lastOnlineAt || Date.now(),
+              isAdmin: Boolean(u.isAdmin || isReservedFdName(u.name)),
+              lastOnlineAt: u.lastOnlineAt || next[u.id]?.lastOnlineAt || Date.now(),
             };
           });
           return next;
@@ -487,57 +495,95 @@ export default function App() {
   const onlineMap = useMemo(() => {
     const map = new Map();
     onlineUsers.forEach((u) => {
-      if (u && u.id && !bannedUsers[u.id]) map.set(u.id, u);
+      if (!u || !u.id) return;
+      const checkUid = u.ownerUid || u.id;
+      if (bannedUsers && bannedUsers[checkUid]) return;
+      map.set(u.id, {
+        ...u,
+        isAdmin: Boolean(u.isAdmin || isReservedFdName(u.name)),
+      });
     });
-    if (entered && !isMyBanned) {
-      map.set(myId, {
-        id: myId,
-        name: isFdAdmin ? "FD" : nickname.trim() || "kanka",
+    if (entered && !isMyBanned && myDisplayNick) {
+      const selfKey = isFdAdmin
+        ? "admin_fd"
+        : `${myNormalizedNick}__${myId}`;
+      map.set(selfKey, {
+        id: selfKey,
+        ownerUid: myId,
+        name: myDisplayNick,
         isAdmin: isFdAdmin,
-        onlineAt: directoryMap[myId]?.lastOnlineAt || Date.now(),
+        lastOnlineAt: directoryMap[selfKey]?.lastOnlineAt || Date.now(),
       });
     }
     return map;
-  }, [onlineUsers, bannedUsers, entered, isMyBanned, myId, isFdAdmin, nickname, directoryMap]);
+  }, [
+    onlineUsers,
+    bannedUsers,
+    entered,
+    isMyBanned,
+    myDisplayNick,
+    isFdAdmin,
+    myNormalizedNick,
+    myId,
+    directoryMap,
+  ]);
 
   const knownPeers = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase("tr");
     const merged = new Map();
 
     Object.values(directoryMap || {}).forEach((entry) => {
-      if (!entry || !entry.id || entry.id === myId) return;
-      if (bannedUsers && bannedUsers[entry.id]) return;
+      if (!entry || !entry.id || !entry.name) return;
+      const entryIsAdmin = Boolean(entry.isAdmin || isReservedFdName(entry.name));
+      const entryNorm = normalizeNick(entry.name);
+      const checkUid = entry.ownerUid || entry.id;
+
+      if (bannedUsers && bannedUsers[checkUid]) return;
+      if (checkUid === myId) return;
+      if (myNormalizedNick && entryNorm === myNormalizedNick) return;
+
       const isOnline = onlineMap.has(entry.id);
       const liveUser = onlineMap.get(entry.id);
       merged.set(entry.id, {
         id: entry.id,
-        name: liveUser?.name || entry.name || "Kanka",
-        isAdmin: Boolean(liveUser?.isAdmin ?? entry.isAdmin),
+        ownerUid: checkUid,
+        name: entryIsAdmin ? "FD" : liveUser?.name || entry.name,
+        isAdmin: entryIsAdmin,
         isOnline,
-        onlineAt: liveUser?.onlineAt || entry.lastOnlineAt || 0,
-        lastOnlineAt: isOnline ? Date.now() : entry.lastOnlineAt || 0,
+        lastOnlineAt: isOnline
+          ? liveUser?.lastOnlineAt || entry.lastOnlineAt || Date.now()
+          : entry.lastOnlineAt || 0,
       });
     });
 
     onlineMap.forEach((u, id) => {
-      if (id === myId || merged.has(id)) return;
+      if (merged.has(id)) return;
+      const uIsAdmin = Boolean(u.isAdmin || isReservedFdName(u.name));
+      const uNorm = normalizeNick(u.name);
+      const checkUid = u.ownerUid || id;
+      if (checkUid === myId) return;
+      if (myNormalizedNick && uNorm === myNormalizedNick) return;
+
       merged.set(id, {
         id,
-        name: u.name || "Kanka",
-        isAdmin: Boolean(u.isAdmin),
+        ownerUid: checkUid,
+        name: uIsAdmin ? "FD" : u.name,
+        isAdmin: uIsAdmin,
         isOnline: true,
-        onlineAt: u.onlineAt || Date.now(),
-        lastOnlineAt: Date.now(),
+        lastOnlineAt: u.lastOnlineAt || Date.now(),
       });
     });
 
     return Array.from(merged.values())
-      .filter((u) => (q ? (u.name || "").toLocaleLowerCase("tr").includes(q) : true))
+      .filter((u) =>
+        q ? (u.name || "").toLocaleLowerCase("tr").includes(q) : true
+      )
       .sort((a, b) => {
+        if (a.isAdmin !== b.isAdmin) return a.isAdmin ? -1 : 1;
         if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
         return Number(b.lastOnlineAt || 0) - Number(a.lastOnlineAt || 0);
       });
-  }, [directoryMap, onlineMap, bannedUsers, myId, searchQuery]);
+  }, [directoryMap, onlineMap, bannedUsers, myId, myNormalizedNick, searchQuery]);
 
   const last24hLogins = useMemo(() => {
     const cutoff = nowTick - TWENTY_FOUR_HOURS_MS;
@@ -722,7 +768,7 @@ export default function App() {
       return;
     }
 
-    const userKey = cleanNick.toLocaleLowerCase("tr");
+    const userKey = normalizeNick(cleanNick);
     const incomingUserHash = hashSecret(pass);
     const existingHash = userPasswords[userKey];
 
@@ -743,9 +789,15 @@ export default function App() {
   }
 
   function handleLogout() {
+    const profileKey = isFdAdmin
+      ? "admin_fd"
+      : `${myNormalizedNick}__${myId}`;
     if (dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/users/${myId}`));
-      set(ref(dbRef.current, `${DB_ROOT}/directory/${myId}/lastOnlineAt`), Date.now());
+      remove(ref(dbRef.current, `${DB_ROOT}/users/${profileKey}`));
+      set(
+        ref(dbRef.current, `${DB_ROOT}/directory/${profileKey}/lastOnlineAt`),
+        Date.now()
+      );
     }
     setPasswordInput("");
     setDmPeer(null);
@@ -843,7 +895,7 @@ export default function App() {
     const msg = {
       id: "m_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
       senderId: myId,
-      senderName: isFdAdmin ? "FD" : nickname.trim(),
+      senderName: myDisplayNick,
       recipientId: dmPeer.id,
       text: clean,
       ts: Date.now(),
@@ -860,15 +912,17 @@ export default function App() {
   }
 
   function handleBanUser(target) {
-    if (!isFdAdmin || !target || !target.id || target.id === myId) return;
+    if (!isFdAdmin || !target || !target.id) return;
+    const targetUid = target.ownerUid || target.id;
+    if (targetUid === myId || target.isAdmin) return;
     const rec = {
-      id: target.id,
+      id: targetUid,
       name: target.name || "Kullanıcı",
       bannedAt: Date.now(),
     };
-    setBannedUsers((prev) => ({ ...prev, [target.id]: rec }));
+    setBannedUsers((prev) => ({ ...prev, [targetUid]: rec }));
     if (dbRef.current) {
-      set(ref(dbRef.current, `${DB_ROOT}/banned_users/${target.id}`), rec);
+      set(ref(dbRef.current, `${DB_ROOT}/banned_users/${targetUid}`), rec);
       remove(ref(dbRef.current, `${DB_ROOT}/users/${target.id}`));
     }
     setToast(`${rec.name} engellendi.`);
@@ -1141,7 +1195,7 @@ export default function App() {
                 const lastMsg = lastMsgByPeer[peer.id];
                 const isSelected = dmPeer && dmPeer.id === peer.id;
                 const presenceLabel = peer.isOnline
-                  ? `çevrimiçi • ${formatClock(peer.onlineAt)}`
+                  ? `çevrimiçi • ${formatClock(peer.lastOnlineAt)}`
                   : `son çevrimiçi: ${formatClock(peer.lastOnlineAt)}`;
 
                 return (
@@ -1185,7 +1239,9 @@ export default function App() {
                             isSelected && darkTheme ? "text-white/80" : tg.muted
                           }`}
                         >
-                          {lastMsg ? formatClock(lastMsg.ts) : formatClock(peer.lastOnlineAt)}
+                          {lastMsg
+                            ? formatClock(lastMsg.ts)
+                            : formatClock(peer.lastOnlineAt)}
                         </span>
                       </div>
 
@@ -1249,12 +1305,17 @@ export default function App() {
                     {getInitials(dmPeer.name)}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-bold text-sm truncate leading-tight">
-                      {dmPeer.name}
+                    <div className="font-bold text-sm truncate leading-tight flex items-center gap-1.5">
+                      <span>{dmPeer.name}</span>
+                      {dmPeer.isAdmin && (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
+                          FD
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-white/75 truncate leading-tight">
                       {dmPeer.isOnline
-                        ? `çevrimiçi (${formatClock(dmPeer.onlineAt)})`
+                        ? `çevrimiçi (${formatClock(dmPeer.lastOnlineAt)})`
                         : `son çevrimiçi: ${formatClock(dmPeer.lastOnlineAt)}`}
                       {autoClearOnClose ? " • kapatınca sil" : ""}
                     </div>
@@ -1262,7 +1323,7 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  {isFdAdmin && dmPeer.id !== myId && (
+                  {isFdAdmin && !dmPeer.isAdmin && (
                     <button
                       type="button"
                       onClick={() => handleBanUser(dmPeer)}
@@ -1293,7 +1354,7 @@ export default function App() {
                 </div>
               </header>
 
-              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2">
+              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5">
                 {expiredNoticeCount > 0 && (
                   <div className="flex justify-center">
                     <div
@@ -1335,7 +1396,11 @@ export default function App() {
                           onClick={() => handleDeleteSingleMessage(m)}
                           className={`p-1.5 rounded-full transition opacity-70 hover:opacity-100 ${
                             mine ? "order-1" : "order-2"
-                          } ${darkTheme ? "hover:bg-white/10 text-[#9fb1a4]" : "hover:bg-black/10 text-[#475569]"}`}
+                          } ${
+                            darkTheme
+                              ? "hover:bg-white/10 text-[#9fb1a4]"
+                              : "hover:bg-black/10 text-[#475569]"
+                          }`}
                           title="Mesajı Sil"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1357,9 +1422,11 @@ export default function App() {
                             className={`flex items-center justify-end gap-1 text-[10px] mt-0.5 ${
                               mine
                                 ? darkTheme
-                                  ? "text-white/60"
-                                  : "text-[#579450]"
-                                : tg.muted
+                                  ? "text-white/75"
+                                  : "text-[#175975]"
+                                : darkTheme
+                                ? "text-[#b6cce0]"
+                                : "text-[#58448c]"
                             }`}
                           >
                             <span>{formatClock(m.ts)}</span>
@@ -1416,10 +1483,10 @@ export default function App() {
               <div className="flex items-center justify-between">
                 <div
                   className={`w-14 h-14 rounded-full ${getAvatarColor(
-                    nickname
+                    myDisplayNick
                   )} flex items-center justify-center text-white font-bold text-lg shadow`}
                 >
-                  {getInitials(isFdAdmin ? "FD" : nickname)}
+                  {getInitials(myDisplayNick)}
                 </div>
                 <button
                   type="button"
@@ -1436,7 +1503,7 @@ export default function App() {
               </div>
               <div>
                 <div className="font-bold text-base flex items-center gap-1.5">
-                  {isFdAdmin ? "FD" : nickname.trim()}
+                  {myDisplayNick}
                   {isFdAdmin && (
                     <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
                       FD
@@ -1634,7 +1701,8 @@ export default function App() {
                 ) : (
                   last24hLogins.map((entry) => {
                     const online = onlineMap.has(entry.id);
-                    const banned = Boolean(bannedUsers && bannedUsers[entry.id]);
+                    const checkUid = entry.ownerUid || entry.id;
+                    const banned = Boolean(bannedUsers && bannedUsers[checkUid]);
                     return (
                       <div
                         key={entry.id}
@@ -1654,11 +1722,12 @@ export default function App() {
                               className={`text-[11px] flex items-center gap-1 ${tg.muted}`}
                             >
                               <Clock className="w-3 h-3" />
-                              {formatClock(entry.lastOnlineAt)} • {formatRelativeTime(entry.lastOnlineAt)}
+                              {formatClock(entry.lastOnlineAt)} •{" "}
+                              {formatRelativeTime(entry.lastOnlineAt)}
                             </div>
                           </div>
                         </div>
-                        {entry.id !== myId && !banned && (
+                        {checkUid !== myId && !banned && (
                           <button
                             type="button"
                             onClick={() => handleBanUser(entry)}
