@@ -29,6 +29,7 @@ import {
   Menu,
   Users,
   MessageSquare,
+  KeyRound,
 } from "lucide-react";
 
 const FIREBASE_CONFIG =
@@ -198,6 +199,25 @@ export default function App() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
+  // ÖZEL ODA STATE'LERİ
+  const [storedSecretAuth, setStoredSecretAuth] = useState(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}secret_room_auth`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [secretModalOpen, setSecretModalOpen] = useState(false);
+  const [secretPassInput, setSecretPassInput] = useState("");
+  const [secretPassConfirm, setSecretPassConfirm] = useState("");
+  const [secretError, setSecretError] = useState("");
+  const [secretUnlocked, setSecretUnlocked] = useState(false);
+  const [secretMessages, setSecretMessages] = useState([]);
+  const [secretExpiredCount, setSecretExpiredCount] = useState(0);
+  const [secretInput, setSecretInput] = useState("");
+
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [directoryMap, setDirectoryMap] = useState(() => {
     if (typeof window === "undefined") return {};
@@ -231,6 +251,7 @@ export default function App() {
 
   const dbRef = useRef(null);
   const dmBottomRef = useRef(null);
+  const secretBottomRef = useRef(null);
   const seenMsgKeysRef = useRef(new Set());
   const initialThreadsLoadedRef = useRef(new Set());
   const purgeInFlightRef = useRef(new Set());
@@ -358,6 +379,22 @@ export default function App() {
       }
     );
 
+    const unsubSecretAuth = onValue(
+      ref(dbRef.current, `${DB_ROOT}/secret_room_config`),
+      (snap) => {
+        const val = snap.val();
+        if (val && val.passwordHash) {
+          setStoredSecretAuth(val);
+          if (typeof window !== "undefined") {
+            window.localStorage.setItem(
+              `${STORAGE_PREFIX}secret_room_auth`,
+              JSON.stringify(val)
+            );
+          }
+        }
+      }
+    );
+
     const unsubBans = onValue(ref(dbRef.current, `${DB_ROOT}/banned_users`), (snap) => {
       setBannedUsers(snap.val() || {});
     });
@@ -372,6 +409,7 @@ export default function App() {
 
     return () => {
       unsubFdAuth();
+      unsubSecretAuth();
       unsubBans();
       unsubDirectory();
     };
@@ -383,6 +421,7 @@ export default function App() {
       remove(ref(dbRef.current, `${DB_ROOT}/users/${myId}`));
     }
     setDmPeer(null);
+    setSecretUnlocked(false);
     setEntered(false);
     setLoginError("Erişim engellendi.");
   }, [isMyBanned, isFdAdmin, myId]);
@@ -442,8 +481,8 @@ export default function App() {
     }
   }, [entered, nickname, isFdAdmin, myId]);
 
-  function purgeExpiredMessages(threadKey, entries, currentNow) {
-    if (!threadKey || !Array.isArray(entries) || entries.length === 0) return;
+  function purgeExpiredMessagesAtPath(dbPath, noticePath, entries, currentNow) {
+    if (!dbPath || !Array.isArray(entries) || entries.length === 0) return;
     const expired = entries.filter(
       (m) => m && m.ts && currentNow - Number(m.ts) >= ONE_HOUR_MS
     );
@@ -456,12 +495,12 @@ export default function App() {
       purgeInFlightRef.current.add(key);
       addedCount += 1;
       if (dbRef.current) {
-        remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}`));
+        remove(ref(dbRef.current, `${dbPath}/${key}`));
       }
     });
 
-    if (addedCount > 0 && dbRef.current) {
-      push(ref(dbRef.current, `${DB_ROOT}/expired_notices/${threadKey}`), {
+    if (addedCount > 0 && noticePath && dbRef.current) {
+      push(ref(dbRef.current, noticePath), {
         count: addedCount,
         ts: currentNow,
       });
@@ -491,6 +530,58 @@ export default function App() {
     });
     return () => unsubDms();
   }, [entered, isFdAdmin]);
+
+  // ÖZEL ODA MESAJLARI & 1 SAAT ZAMAN AŞIMI
+  useEffect(() => {
+    if (!entered || !secretUnlocked) {
+      setSecretMessages([]);
+      setSecretExpiredCount(0);
+      return;
+    }
+    if (!dbRef.current) return;
+
+    const msgsRef = ref(dbRef.current, `${DB_ROOT}/secret_room/messages`);
+    const noticeRef = ref(dbRef.current, `${DB_ROOT}/secret_room/expired_notices`);
+
+    const unsubMsgs = onValue(msgsRef, (snap) => {
+      const val = snap.val() || {};
+      const entries = Object.entries(val)
+        .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
+        .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+
+      purgeExpiredMessagesAtPath(
+        `${DB_ROOT}/secret_room/messages`,
+        `${DB_ROOT}/secret_room/expired_notices`,
+        entries,
+        Date.now()
+      );
+
+      const active = entries.filter(
+        (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
+      );
+      setSecretMessages(active.slice(-150));
+    });
+
+    const unsubNotices = onValue(noticeRef, (snap) => {
+      const val = snap.val() || {};
+      const total = Object.values(val).reduce(
+        (acc, item) => acc + (Number(item?.count) || 1),
+        0
+      );
+      setSecretExpiredCount(total);
+    });
+
+    return () => {
+      unsubMsgs();
+      unsubNotices();
+    };
+  }, [entered, secretUnlocked, nowTick]);
+
+  useEffect(() => {
+    if (secretUnlocked && secretBottomRef.current) {
+      secretBottomRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [secretMessages, secretUnlocked]);
 
   const onlineMap = useMemo(() => {
     const map = new Map();
@@ -616,7 +707,12 @@ export default function App() {
           .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
           .sort((a, b) => (a.ts || 0) - (b.ts || 0));
 
-        purgeExpiredMessages(threadKey, entries, Date.now());
+        purgeExpiredMessagesAtPath(
+          `${DB_ROOT}/dms/${threadKey}`,
+          `${DB_ROOT}/expired_notices/${threadKey}`,
+          entries,
+          Date.now()
+        );
 
         const validEntries = entries.filter(
           (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
@@ -685,7 +781,12 @@ export default function App() {
         .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
         .sort((a, b) => (a.ts || 0) - (b.ts || 0));
 
-      purgeExpiredMessages(threadKey, entries, Date.now());
+      purgeExpiredMessagesAtPath(
+        `${DB_ROOT}/dms/${threadKey}`,
+        `${DB_ROOT}/expired_notices/${threadKey}`,
+        entries,
+        Date.now()
+      );
       const active = entries.filter(
         (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
       );
@@ -801,6 +902,7 @@ export default function App() {
     }
     setPasswordInput("");
     setDmPeer(null);
+    setSecretUnlocked(false);
     setMessageAlert(null);
     setDrawerOpen(false);
     setEntered(false);
@@ -824,6 +926,7 @@ export default function App() {
 
   function openDm(peer) {
     if (!peer) return;
+    setSecretUnlocked(false);
     setUnreadByPeer((prev) => {
       const next = { ...prev };
       delete next[peer.id];
@@ -833,6 +936,112 @@ export default function App() {
       setMessageAlert(null);
     }
     setDmPeer(peer);
+  }
+
+  function handleOpenSecretMenu() {
+    setDrawerOpen(false);
+    setSecretPassInput("");
+    setSecretPassConfirm("");
+    setSecretError("");
+    if (secretUnlocked) {
+      setDmPeer(null);
+      return;
+    }
+    setSecretModalOpen(true);
+  }
+
+  function handleVerifySecretPass(e) {
+    if (e) e.preventDefault();
+    const pass = secretPassInput.trim();
+    if (pass.length < 4) {
+      setSecretError("Şifre en az 4 karakter olmalıdır.");
+      return;
+    }
+    const incomingHash = hashSecret(pass);
+
+    if (!storedSecretAuth || !storedSecretAuth.passwordHash) {
+      if (secretPassConfirm.trim() !== pass) {
+        setSecretError("Şifre tekrarı eşleşmiyor.");
+        return;
+      }
+      const rec = {
+        passwordHash: incomingHash,
+        createdBy: myDisplayNick,
+        createdAt: Date.now(),
+      };
+      setStoredSecretAuth(rec);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(
+          `${STORAGE_PREFIX}secret_room_auth`,
+          JSON.stringify(rec)
+        );
+      }
+      if (dbRef.current) {
+        set(ref(dbRef.current, `${DB_ROOT}/secret_room_config`), rec);
+      }
+      setDmPeer(null);
+      setSecretUnlocked(true);
+      setSecretModalOpen(false);
+      setSecretPassInput("");
+      setSecretPassConfirm("");
+      setSecretError("");
+      setToast("Özel alan şifresi ayarlandı ve giriş yapıldı.");
+      return;
+    }
+
+    if (incomingHash !== storedSecretAuth.passwordHash) {
+      setSecretError("Hatalı özel şifre.");
+      return;
+    }
+
+    setDmPeer(null);
+    setSecretUnlocked(true);
+    setSecretModalOpen(false);
+    setSecretPassInput("");
+    setSecretPassConfirm("");
+    setSecretError("");
+    setToast("Özel alana giriş yapıldı.");
+  }
+
+  function handleSendSecretMsg(e) {
+    e.preventDefault();
+    if (!secretUnlocked || !secretInput.trim()) return;
+    const clean = secretInput.trim();
+    setSecretInput("");
+    const msg = {
+      id: "sec_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+      senderId: myId,
+      senderName: myDisplayNick,
+      text: clean,
+      ts: Date.now(),
+    };
+    if (dbRef.current) {
+      push(ref(dbRef.current, `${DB_ROOT}/secret_room/messages`), msg);
+    } else {
+      setSecretMessages((prev) => [...prev.slice(-149), msg]);
+    }
+  }
+
+  function handleDeleteSecretMsg(msg) {
+    if (!msg) return;
+    const key = msg.fbKey || msg.id;
+    if (key && dbRef.current) {
+      remove(ref(dbRef.current, `${DB_ROOT}/secret_room/messages/${key}`));
+    }
+    setSecretMessages((prev) =>
+      prev.filter((item) => (item.fbKey || item.id) !== key)
+    );
+    setToast("Özel mesaj silindi.");
+  }
+
+  function handleClearSecretRoom() {
+    if (dbRef.current) {
+      remove(ref(dbRef.current, `${DB_ROOT}/secret_room/messages`));
+      remove(ref(dbRef.current, `${DB_ROOT}/secret_room/expired_notices`));
+    }
+    setSecretMessages([]);
+    setSecretExpiredCount(0);
+    setToast("Özel mesajların tamamı temizlendi.");
   }
 
   function handleDeleteSingleMessage(msg) {
@@ -950,6 +1159,7 @@ export default function App() {
   }
 
   const totalOnline = onlineMap.size;
+  const hasRightPaneActive = Boolean(dmPeer || secretUnlocked);
   const dmMetaList = useMemo(
     () =>
       Object.values(allDmMeta || {}).sort(
@@ -1101,7 +1311,7 @@ export default function App() {
       <div className="flex-1 flex overflow-hidden relative">
         <aside
           className={`${
-            dmPeer ? "hidden md:flex" : "flex"
+            hasRightPaneActive ? "hidden md:flex" : "flex"
           } flex-col w-full md:w-[340px] lg:w-[380px] shrink-0 ${tg.panel} border-r ${tg.divider}`}
         >
           <header
@@ -1280,10 +1490,168 @@ export default function App() {
 
         <main
           className={`${
-            dmPeer ? "flex" : "hidden md:flex"
+            hasRightPaneActive ? "flex" : "hidden md:flex"
           } flex-1 flex-col h-full ${tg.chatBg}`}
         >
-          {dmPeer ? (
+          {secretUnlocked ? (
+            <>
+              <header
+                className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSecretUnlocked(false)}
+                    className="p-1.5 rounded-full hover:bg-white/10 transition md:hidden"
+                    title="Geri"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <div className="w-9 h-9 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold shrink-0">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm truncate leading-tight">
+                      Özel
+                    </div>
+                    <div className="text-[11px] text-white/75 truncate leading-tight">
+                      1 saat içinde otomatik silinir
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleClearSecretRoom}
+                    className="p-2 rounded-full hover:bg-white/10 transition"
+                    title="Tümünü Temizle"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSecretUnlocked(false)}
+                    className="p-2 rounded-full hover:bg-white/10 transition"
+                    title="Kapat"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </header>
+
+              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5">
+                {secretExpiredCount > 0 && (
+                  <div className="flex justify-center">
+                    <div
+                      className={`px-3 py-1 rounded-xl text-[11px] italic ${
+                        darkTheme
+                          ? "bg-[#182533] text-[#9fb1c4]"
+                          : "bg-white/85 text-[#475569]"
+                      }`}
+                    >
+                      {secretExpiredCount} mesaj zaman aşımı nedeniyle silindi
+                    </div>
+                  </div>
+                )}
+
+                {secretMessages.length === 0 ? (
+                  <div className="h-full flex items-center justify-center">
+                    <div
+                      className={`px-4 py-2 rounded-2xl text-xs shadow-sm ${
+                        darkTheme
+                          ? "bg-[#182533] text-[#7f91a4]"
+                          : "bg-white/80 text-[#556]"
+                      }`}
+                    >
+                      Özel mesaj yok
+                    </div>
+                  </div>
+                ) : (
+                  secretMessages.map((m) => {
+                    const mine = m.senderId === myId;
+                    return (
+                      <div
+                        key={m.fbKey || m.id}
+                        className={`flex items-center gap-1.5 ${
+                          mine ? "justify-end" : "justify-start"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSecretMsg(m)}
+                          className={`p-1.5 rounded-full transition opacity-70 hover:opacity-100 ${
+                            mine ? "order-1" : "order-2"
+                          } ${
+                            darkTheme
+                              ? "hover:bg-white/10 text-[#9fb1a4]"
+                              : "hover:bg-black/10 text-[#475569]"
+                          }`}
+                          title="Mesajı Sil"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+
+                        <div
+                          className={`${
+                            mine ? "order-2" : "order-1"
+                          } max-w-[78%] sm:max-w-[65%] px-3.5 py-2 rounded-2xl shadow-sm text-sm leading-relaxed ${
+                            mine
+                              ? `${tg.msgOut} rounded-br-sm`
+                              : `${tg.msgIn} rounded-bl-sm`
+                          }`}
+                        >
+                          {!mine && m.senderName && (
+                            <div className="text-[10px] font-bold opacity-80 mb-0.5">
+                              {m.senderName}
+                            </div>
+                          )}
+                          <div className="break-words whitespace-pre-wrap">
+                            {m.text}
+                          </div>
+                          <div
+                            className={`flex items-center justify-end gap-1 text-[10px] mt-0.5 ${
+                              mine
+                                ? darkTheme
+                                  ? "text-white/75"
+                                  : "text-[#175975]"
+                                : darkTheme
+                                ? "text-[#b6cce0]"
+                                : "text-[#58448c]"
+                            }`}
+                          >
+                            <span>{formatClock(m.ts)}</span>
+                            {mine && <CheckCheck className="w-3.5 h-3.5" />}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={secretBottomRef} />
+              </div>
+
+              <form
+                onSubmit={handleSendSecretMsg}
+                className={`p-2.5 sm:px-4 flex items-center gap-2 border-t ${tg.divider} ${tg.panel}`}
+              >
+                <input
+                  type="text"
+                  value={secretInput}
+                  onChange={(e) => setSecretInput(e.target.value)}
+                  placeholder="Özel mesaj yaz..."
+                  className={`flex-1 px-4 py-2.5 rounded-full text-sm outline-none ${tg.input}`}
+                />
+                <button
+                  type="submit"
+                  disabled={!secretInput.trim()}
+                  className="w-10 h-10 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition shadow"
+                >
+                  <Send className="w-4 h-4 -ml-0.5" />
+                </button>
+              </form>
+            </>
+          ) : dmPeer ? (
             <>
               <header
                 className={`h-14 px-3 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
@@ -1364,7 +1732,7 @@ export default function App() {
                           : "bg-white/85 text-[#475569]"
                       }`}
                     >
-                      {expiredNoticeCount} mesaj zaman aşımından dolayı silindi
+                      {expiredNoticeCount} mesaj zaman aşımı nedeniyle silindi
                     </div>
                   </div>
                 )}
@@ -1470,6 +1838,7 @@ export default function App() {
         </main>
       </div>
 
+      {/* SOL MENÜ */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -1515,6 +1884,15 @@ export default function App() {
             </div>
 
             <div className="flex-1 py-2 space-y-1 text-sm">
+              <button
+                type="button"
+                onClick={handleOpenSecretMenu}
+                className={`w-full px-5 py-3 flex items-center gap-3 font-medium text-left ${tg.hover}`}
+              >
+                <KeyRound className="w-4 h-4 text-amber-400" />
+                <span>Özel</span>
+              </button>
+
               <label
                 className={`w-full px-5 py-3 flex items-center justify-between cursor-pointer ${tg.hover}`}
               >
@@ -1584,6 +1962,78 @@ export default function App() {
         </div>
       )}
 
+      {/* ÖZEL ALAN ŞİFRE EKRANI */}
+      {secretModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-sm ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden`}
+          >
+            <div
+              className={`px-4 py-3.5 ${tg.header} flex items-center justify-between`}
+            >
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <KeyRound className="w-4 h-4 text-amber-300" />
+                <span>Özel — Şifre</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSecretModalOpen(false)}
+                className="p-1 rounded-full hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleVerifySecretPass} className="p-4 space-y-3">
+              <p className={`text-xs ${tg.muted}`}>
+                {storedSecretAuth && storedSecretAuth.passwordHash
+                  ? "Özel alana girmek için şifreyi yaz."
+                  : "Özel alan için ilk şifreyi belirle."}
+              </p>
+
+              <input
+                type="password"
+                autoFocus
+                value={secretPassInput}
+                onChange={(e) => {
+                  setSecretPassInput(e.target.value);
+                  if (secretError) setSecretError("");
+                }}
+                placeholder="Şifre (min 4 karakter)"
+                className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none ${tg.input}`}
+              />
+
+              {(!storedSecretAuth || !storedSecretAuth.passwordHash) && (
+                <input
+                  type="password"
+                  value={secretPassConfirm}
+                  onChange={(e) => {
+                    setSecretPassConfirm(e.target.value);
+                    if (secretError) setSecretError("");
+                  }}
+                  placeholder="Şifreyi tekrar gir"
+                  className={`w-full px-3.5 py-2.5 rounded-lg text-sm outline-none ${tg.input}`}
+                />
+              )}
+
+              {secretError && (
+                <div className="text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2 text-center">
+                  {secretError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className={`w-full py-2.5 rounded-lg text-sm font-semibold shadow ${tg.accent}`}
+              >
+                Giriş Yap
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* FD YÖNETİM PANELİ */}
       {isFdAdmin && showAdminModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
