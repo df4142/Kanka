@@ -228,6 +228,16 @@ export default function App() {
     }
   });
 
+  const [loginHistoryMap, setLoginHistoryMap] = useState(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}login_history`);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
   const [bannedUsers, setBannedUsers] = useState(() => {
     if (typeof window === "undefined") return {};
     try {
@@ -254,6 +264,7 @@ export default function App() {
   const seenMsgKeysRef = useRef(new Set());
   const initialThreadsLoadedRef = useRef(new Set());
   const purgeInFlightRef = useRef(new Set());
+  const loggedSessionRef = useRef("");
 
   const isFdAdmin = entered && isReservedFdName(nickname) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
@@ -344,6 +355,14 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(
+      `${STORAGE_PREFIX}login_history`,
+      JSON.stringify(loginHistoryMap)
+    );
+  }, [loginHistoryMap]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
       `${STORAGE_PREFIX}banned_users`,
       JSON.stringify(bannedUsers)
     );
@@ -406,11 +425,20 @@ export default function App() {
       }
     );
 
+    const unsubHistory = onValue(
+      ref(dbRef.current, `${DB_ROOT}/login_history`),
+      (snap) => {
+        const val = snap.val() || {};
+        setLoginHistoryMap((prev) => ({ ...prev, ...val }));
+      }
+    );
+
     return () => {
       unsubFdAuth();
       unsubSecretAuth();
       unsubBans();
       unsubDirectory();
+      unsubHistory();
     };
   }, []);
 
@@ -426,16 +454,17 @@ export default function App() {
   }, [isMyBanned, isFdAdmin, myId]);
 
   useEffect(() => {
-    if (!entered) return;
+    if (!entered) {
+      loggedSessionRef.current = "";
+      return;
+    }
     const cleanNick = isReservedFdName(nickname) ? "FD" : nickname.trim();
     if (!cleanNick) return;
 
-    const profileKey = isReservedFdName(cleanNick)
-      ? "admin_fd"
-      : `${normalizeNick(cleanNick)}__${myId}`;
+    const normKey = isReservedFdName(cleanNick) ? "fd" : normalizeNick(cleanNick);
     const loginTs = Date.now();
     const profileEntry = {
-      id: profileKey,
+      id: normKey,
       ownerUid: myId,
       name: cleanNick,
       isAdmin: isFdAdmin,
@@ -444,12 +473,36 @@ export default function App() {
 
     setDirectoryMap((prev) => ({
       ...prev,
-      [profileKey]: { ...(prev[profileKey] || {}), ...profileEntry },
+      [normKey]: { ...(prev[normKey] || {}), ...profileEntry },
     }));
 
+    const sessionMarker = `${normKey}:${myId}:${entered}`;
+    if (loggedSessionRef.current !== sessionMarker) {
+      loggedSessionRef.current = sessionMarker;
+      setLoginHistoryMap((prev) => {
+        const existing = Array.isArray(prev[normKey]?.times)
+          ? prev[normKey].times
+          : [];
+        return {
+          ...prev,
+          [normKey]: {
+            key: normKey,
+            name: cleanNick,
+            isAdmin: isFdAdmin,
+            times: [...existing, loginTs].slice(-100),
+          },
+        };
+      });
+      if (dbRef.current) {
+        push(ref(dbRef.current, `${DB_ROOT}/login_history/${normKey}/times`), loginTs);
+        set(ref(dbRef.current, `${DB_ROOT}/login_history/${normKey}/name`), cleanNick);
+        set(ref(dbRef.current, `${DB_ROOT}/login_history/${normKey}/isAdmin`), isFdAdmin);
+      }
+    }
+
     if (dbRef.current) {
-      const userRef = ref(dbRef.current, `${DB_ROOT}/users/${profileKey}`);
-      const dirRef = ref(dbRef.current, `${DB_ROOT}/directory/${profileKey}`);
+      const userRef = ref(dbRef.current, `${DB_ROOT}/users/${normKey}`);
+      const dirRef = ref(dbRef.current, `${DB_ROOT}/directory/${normKey}`);
 
       set(userRef, profileEntry);
       set(dirRef, profileEntry);
@@ -463,13 +516,14 @@ export default function App() {
         setDirectoryMap((prev) => {
           const next = { ...prev };
           list.forEach((u) => {
-            next[u.id] = {
-              ...(next[u.id] || {}),
-              id: u.id,
+            const k = isReservedFdName(u.name) ? "fd" : normalizeNick(u.name || u.id);
+            next[k] = {
+              ...(next[k] || {}),
+              id: k,
               ownerUid: u.ownerUid || u.id,
-              name: u.name,
+              name: isReservedFdName(u.name) ? "FD" : u.name,
               isAdmin: Boolean(u.isAdmin || isReservedFdName(u.name)),
-              lastOnlineAt: u.lastOnlineAt || next[u.id]?.lastOnlineAt || Date.now(),
+              lastOnlineAt: u.lastOnlineAt || next[k]?.lastOnlineAt || Date.now(),
             };
           });
           return next;
@@ -586,18 +640,21 @@ export default function App() {
   const onlineMap = useMemo(() => {
     const map = new Map();
     onlineUsers.forEach((u) => {
-      if (!u || !u.id) return;
+      if (!u || !u.name) return;
+      const uIsAdmin = Boolean(u.isAdmin || isReservedFdName(u.name));
+      const key = uIsAdmin ? "fd" : normalizeNick(u.name);
+      if (!key) return;
       const checkUid = u.ownerUid || u.id;
-      if (bannedUsers && bannedUsers[checkUid]) return;
-      map.set(u.id, {
+      if (!uIsAdmin && bannedUsers && bannedUsers[checkUid]) return;
+      map.set(key, {
         ...u,
-        isAdmin: Boolean(u.isAdmin || isReservedFdName(u.name)),
+        id: key,
+        name: uIsAdmin ? "FD" : u.name.trim(),
+        isAdmin: uIsAdmin,
       });
     });
-    if (entered && !isMyBanned && myDisplayNick) {
-      const selfKey = isFdAdmin
-        ? "admin_fd"
-        : `${myNormalizedNick}__${myId}`;
+    if (entered && !isMyBanned && myDisplayNick && myNormalizedNick) {
+      const selfKey = isFdAdmin ? "fd" : myNormalizedNick;
       map.set(selfKey, {
         id: selfKey,
         ownerUid: myId,
@@ -613,8 +670,8 @@ export default function App() {
     entered,
     isMyBanned,
     myDisplayNick,
-    isFdAdmin,
     myNormalizedNick,
+    isFdAdmin,
     myId,
     directoryMap,
   ]);
@@ -624,44 +681,50 @@ export default function App() {
     const merged = new Map();
 
     Object.values(directoryMap || {}).forEach((entry) => {
-      if (!entry || !entry.id || !entry.name) return;
+      if (!entry || !entry.name) return;
       const entryIsAdmin = Boolean(entry.isAdmin || isReservedFdName(entry.name));
-      const entryNorm = normalizeNick(entry.name);
+      const key = entryIsAdmin ? "fd" : normalizeNick(entry.name);
+      if (!key) return;
+      if (myNormalizedNick && key === myNormalizedNick) return;
+
       const checkUid = entry.ownerUid || entry.id;
+      if (!entryIsAdmin && bannedUsers && bannedUsers[checkUid]) return;
 
-      if (bannedUsers && bannedUsers[checkUid]) return;
-      if (checkUid === myId) return;
-      if (myNormalizedNick && entryNorm === myNormalizedNick) return;
+      const isOnline = onlineMap.has(key);
+      const liveUser = onlineMap.get(key);
+      const prevRecord = merged.get(key);
+      const candidateTs = Number(
+        (isOnline ? liveUser?.lastOnlineAt : null) ||
+          entry.lastOnlineAt ||
+          0
+      );
+      const nextTs = Math.max(prevRecord?.lastOnlineAt || 0, candidateTs);
 
-      const isOnline = onlineMap.has(entry.id);
-      const liveUser = onlineMap.get(entry.id);
-      merged.set(entry.id, {
-        id: entry.id,
-        ownerUid: checkUid,
-        name: entryIsAdmin ? "FD" : liveUser?.name || entry.name,
+      merged.set(key, {
+        id: key,
+        ownerUid: liveUser?.ownerUid || entry.ownerUid || key,
+        name: entryIsAdmin ? "FD" : (liveUser?.name || entry.name).trim(),
         isAdmin: entryIsAdmin,
-        isOnline,
-        lastOnlineAt: isOnline
-          ? liveUser?.lastOnlineAt || entry.lastOnlineAt || Date.now()
-          : entry.lastOnlineAt || 0,
+        isOnline: Boolean(prevRecord?.isOnline || isOnline),
+        lastOnlineAt: nextTs,
       });
     });
 
-    onlineMap.forEach((u, id) => {
-      if (merged.has(id)) return;
+    onlineMap.forEach((u, key) => {
+      if (myNormalizedNick && key === myNormalizedNick) return;
       const uIsAdmin = Boolean(u.isAdmin || isReservedFdName(u.name));
-      const uNorm = normalizeNick(u.name);
-      const checkUid = u.ownerUid || id;
-      if (checkUid === myId) return;
-      if (myNormalizedNick && uNorm === myNormalizedNick) return;
-
-      merged.set(id, {
-        id,
-        ownerUid: checkUid,
-        name: uIsAdmin ? "FD" : u.name,
+      const prevRecord = merged.get(key);
+      const nextTs = Math.max(
+        prevRecord?.lastOnlineAt || 0,
+        Number(u.lastOnlineAt || Date.now())
+      );
+      merged.set(key, {
+        id: key,
+        ownerUid: u.ownerUid || key,
+        name: uIsAdmin ? "FD" : (u.name || "").trim(),
         isAdmin: uIsAdmin,
         isOnline: true,
-        lastOnlineAt: u.lastOnlineAt || Date.now(),
+        lastOnlineAt: nextTs,
       });
     });
 
@@ -674,14 +737,62 @@ export default function App() {
         if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
         return Number(b.lastOnlineAt || 0) - Number(a.lastOnlineAt || 0);
       });
-  }, [directoryMap, onlineMap, bannedUsers, myId, myNormalizedNick, searchQuery]);
+  }, [directoryMap, onlineMap, bannedUsers, myNormalizedNick, searchQuery]);
 
-  const last24hLogins = useMemo(() => {
+  const allLoginRecords = useMemo(() => {
     const cutoff = nowTick - TWENTY_FOUR_HOURS_MS;
-    return Object.values(directoryMap || {})
-      .filter((e) => e && e.id && Number(e.lastOnlineAt || 0) >= cutoff)
-      .sort((a, b) => Number(b.lastOnlineAt || 0) - Number(a.lastOnlineAt || 0));
-  }, [directoryMap, nowTick]);
+    const byKey = new Map();
+
+    Object.entries(loginHistoryMap || {}).forEach(([rawKey, rec]) => {
+      if (!rec || typeof rec !== "object") return;
+      const isAdm = Boolean(rec.isAdmin || isReservedFdName(rec.name) || rawKey === "fd");
+      const key = isAdm ? "fd" : normalizeNick(rec.name || rawKey);
+      if (!key) return;
+      const rawTimes = rec.times
+        ? Array.isArray(rec.times)
+          ? rec.times
+          : Object.values(rec.times)
+        : [];
+      const validTimes = rawTimes
+        .map((t) => Number(t))
+        .filter((t) => Number.isFinite(t) && t >= cutoff)
+        .sort((a, b) => b - a);
+
+      const current = byKey.get(key) || {
+        key,
+        name: isAdm ? "FD" : (rec.name || key).trim(),
+        isAdmin: isAdm,
+        times: [],
+      };
+      current.times = Array.from(new Set([...current.times, ...validTimes])).sort(
+        (a, b) => b - a
+      );
+      byKey.set(key, current);
+    });
+
+    Object.values(directoryMap || {}).forEach((entry) => {
+      if (!entry || !entry.name) return;
+      const isAdm = Boolean(entry.isAdmin || isReservedFdName(entry.name));
+      const key = isAdm ? "fd" : normalizeNick(entry.name);
+      if (!key) return;
+      const ts = Number(entry.lastOnlineAt || 0);
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          key,
+          name: isAdm ? "FD" : entry.name.trim(),
+          isAdmin: isAdm,
+          times: ts >= cutoff ? [ts] : [],
+        });
+      } else if (ts >= cutoff) {
+        const cur = byKey.get(key);
+        cur.times = Array.from(new Set([ts, ...cur.times])).sort((a, b) => b - a);
+      }
+    });
+
+    return Array.from(byKey.values())
+      .filter((r) => r.times.length > 0 || onlineMap.has(r.key))
+      .sort((a, b) => Number(b.times[0] || 0) - Number(a.times[0] || 0));
+  }, [loginHistoryMap, directoryMap, onlineMap, nowTick]);
 
   const userNameById = useMemo(() => {
     const map = {};
@@ -894,13 +1005,11 @@ export default function App() {
   }
 
   function handleLogout() {
-    const profileKey = isFdAdmin
-      ? "admin_fd"
-      : `${myNormalizedNick}__${myId}`;
-    if (dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/users/${profileKey}`));
+    const normKey = isFdAdmin ? "fd" : myNormalizedNick;
+    if (dbRef.current && normKey) {
+      remove(ref(dbRef.current, `${DB_ROOT}/users/${normKey}`));
       set(
-        ref(dbRef.current, `${DB_ROOT}/directory/${profileKey}/lastOnlineAt`),
+        ref(dbRef.current, `${DB_ROOT}/directory/${normKey}/lastOnlineAt`),
         Date.now()
       );
     }
@@ -1035,7 +1144,10 @@ export default function App() {
     if (key && dbRef.current) {
       if (isUnderOneHour) {
         set(
-          ref(dbRef.current, `${DB_ROOT}/secret_room/messages/${key}/deletedFor/${myId}`),
+          ref(
+            dbRef.current,
+            `${DB_ROOT}/secret_room/messages/${key}/deletedFor/${myId}`
+          ),
           true
         );
       } else {
@@ -1493,13 +1605,6 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <div
-                        className={`text-[10px] truncate mt-0.5 ${
-                          peer.isOnline ? "text-emerald-400" : tg.muted
-                        }`}
-                      >
-                        {presenceLabel}
-                      </div>
                     </div>
                   </button>
                 );
@@ -1604,7 +1709,7 @@ export default function App() {
                             mine ? "order-1" : "order-2"
                           } ${
                             darkTheme
-                              ? "hover:bg-white/10 text-[#9fb1a4]"
+                              ? "hover:bg-white/10 text-[#9fb1c4]"
                               : "hover:bg-black/10 text-[#475569]"
                           }`}
                           title="Mesajı Sil"
@@ -1784,7 +1889,7 @@ export default function App() {
                             mine ? "order-1" : "order-2"
                           } ${
                             darkTheme
-                              ? "hover:bg-white/10 text-[#9fb1a4]"
+                              ? "hover:bg-white/10 text-[#9fb1c4]"
                               : "hover:bg-black/10 text-[#475569]"
                           }`}
                           title="Mesajı Sil"
@@ -1856,7 +1961,6 @@ export default function App() {
         </main>
       </div>
 
-      {/* SOL MENÜ */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -1980,7 +2084,6 @@ export default function App() {
         </div>
       )}
 
-      {/* ŞİFRE EKRANI */}
       {secretModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
@@ -2051,7 +2154,6 @@ export default function App() {
         </div>
       )}
 
-      {/* FD YÖNETİM PANELİ */}
       {isFdAdmin && showAdminModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
@@ -2096,7 +2198,7 @@ export default function App() {
                     : `border-transparent ${tg.muted}`
                 }`}
               >
-                Son 24s ({last24hLogins.length})
+                Son 24s ({allLoginRecords.length})
               </button>
               <button
                 type="button"
@@ -2162,43 +2264,49 @@ export default function App() {
               )}
 
               {adminTab === "logins" &&
-                (last24hLogins.length === 0 ? (
+                (allLoginRecords.length === 0 ? (
                   <p className={`text-xs text-center py-8 ${tg.muted}`}>
                     Kayıt yok
                   </p>
                 ) : (
-                  last24hLogins.map((entry) => {
-                    const online = onlineMap.has(entry.id);
-                    const checkUid = entry.ownerUid || entry.id;
-                    const banned = Boolean(bannedUsers && bannedUsers[checkUid]);
+                  allLoginRecords.map((entry) => {
+                    const online = onlineMap.has(entry.key);
+                    const banned = Boolean(bannedUsers && bannedUsers[entry.key]);
+                    const latestTs = entry.times[0] || 0;
                     return (
                       <div
-                        key={entry.id}
-                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                        key={entry.key}
+                        className={`p-3 rounded-xl flex items-start justify-between gap-2 text-xs ${
                           darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           <span
-                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
                               online ? "bg-emerald-500" : "bg-slate-400"
                             }`}
                           />
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-1">
                             <div className="font-bold truncate">{entry.name}</div>
                             <div
                               className={`text-[11px] flex items-center gap-1 ${tg.muted}`}
                             >
-                              <Clock className="w-3 h-3" />
-                              {formatClock(entry.lastOnlineAt)} •{" "}
-                              {formatRelativeTime(entry.lastOnlineAt)}
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Girişler:{" "}
+                                {entry.times.length > 0
+                                  ? entry.times.map((t) => formatClock(t)).join(", ")
+                                  : formatClock(latestTs)}
+                              </span>
                             </div>
                           </div>
                         </div>
-                        {checkUid !== myId && !banned && (
+                        {!entry.isAdmin && !banned && (
                           <button
                             type="button"
-                            onClick={() => handleBanUser(entry)}
+                            onClick={() =>
+                              handleBanUser({ id: entry.key, name: entry.name })
+                            }
                             className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0"
                           >
                             Engelle
