@@ -122,7 +122,8 @@ function formatClock(ts) {
 }
 
 export default function App() {
-  const [nickname, setNickname] = useState(() => {
+  const [nickname, setNickname] = useState("");
+  const [activeSessionNick, setActiveSessionNick] = useState(() => {
     if (typeof window === "undefined") return "";
     return window.localStorage.getItem(`${STORAGE_PREFIX}nickname`) || "";
   });
@@ -266,9 +267,11 @@ export default function App() {
   const purgeInFlightRef = useRef(new Set());
   const loggedSessionRef = useRef("");
 
-  const isFdAdmin = entered && isReservedFdName(nickname) && isFdAuthenticated;
+  const effectiveNick = entered ? activeSessionNick : nickname;
+  const isFdAdmin =
+    entered && isReservedFdName(effectiveNick) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
-  const myDisplayNick = isFdAdmin ? "FD" : nickname.trim() || "Kullanıcı";
+  const myDisplayNick = isFdAdmin ? "FD" : effectiveNick.trim() || "Kullanıcı";
   const myNormalizedNick = normalizeNick(myDisplayNick);
 
   const tg = useMemo(() => {
@@ -323,7 +326,11 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(`${STORAGE_PREFIX}nickname`, nickname);
+    if (entered && activeSessionNick.trim()) {
+      window.localStorage.setItem(`${STORAGE_PREFIX}nickname`, activeSessionNick);
+    } else {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
+    }
     window.localStorage.setItem(`${STORAGE_PREFIX}dark_theme`, darkTheme ? "1" : "0");
     window.localStorage.setItem(
       `${STORAGE_PREFIX}auto_clear_dm`,
@@ -334,7 +341,7 @@ export default function App() {
       `${STORAGE_PREFIX}fd_authed`,
       isFdAuthenticated ? "1" : "0"
     );
-  }, [nickname, darkTheme, autoClearOnClose, entered, isFdAuthenticated]);
+  }, [entered, activeSessionNick, darkTheme, autoClearOnClose, isFdAuthenticated]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -374,7 +381,7 @@ export default function App() {
       const app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
       dbRef.current = getDatabase(app);
     } catch (err) {
-      console.error("Yatırımlarım Firebase başlatılamadı:", err);
+      console.error("Not Defterim Firebase başlatılamadı:", err);
     }
   }, []);
 
@@ -449,6 +456,8 @@ export default function App() {
     }
     setDmPeer(null);
     setSecretUnlocked(false);
+    setActiveSessionNick("");
+    setNickname("");
     setEntered(false);
     setLoginError("Erişim engellendi.");
   }, [isMyBanned, isFdAdmin, myId]);
@@ -458,7 +467,9 @@ export default function App() {
       loggedSessionRef.current = "";
       return;
     }
-    const cleanNick = isReservedFdName(nickname) ? "FD" : nickname.trim();
+    const cleanNick = isReservedFdName(activeSessionNick)
+      ? "FD"
+      : activeSessionNick.trim();
     if (!cleanNick) return;
 
     const normKey = isReservedFdName(cleanNick) ? "fd" : normalizeNick(cleanNick);
@@ -532,7 +543,7 @@ export default function App() {
 
       return () => unsubUsers();
     }
-  }, [entered, nickname, isFdAdmin, myId]);
+  }, [entered, activeSessionNick, isFdAdmin, myId]);
 
   function purgeExpiredMessagesAtPath(dbPath, noticePath, entries, currentNow) {
     if (!dbPath || !Array.isArray(entries) || entries.length === 0) return;
@@ -966,7 +977,8 @@ export default function App() {
           set(ref(dbRef.current, `${DB_ROOT}/admin_config/fd`), authRecord);
         }
         setPasswordInput("");
-        setNickname("FD");
+        setActiveSessionNick("FD");
+        setNickname("");
         setIsFdAuthenticated(true);
         setLoginError("");
         setEntered(true);
@@ -977,7 +989,8 @@ export default function App() {
         return;
       }
       setPasswordInput("");
-      setNickname("FD");
+      setActiveSessionNick("FD");
+      setNickname("");
       setIsFdAuthenticated(true);
       setLoginError("");
       setEntered(true);
@@ -999,7 +1012,8 @@ export default function App() {
 
     setPasswordInput("");
     setIsFdAuthenticated(false);
-    setNickname(cleanNick);
+    setActiveSessionNick(cleanNick);
+    setNickname("");
     setLoginError("");
     setEntered(true);
   }
@@ -1013,7 +1027,14 @@ export default function App() {
         Date.now()
       );
     }
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
+      window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
+    }
+    setActiveSessionNick("");
+    setNickname("");
     setPasswordInput("");
+    setLoginError("");
     setDmPeer(null);
     setSecretUnlocked(false);
     setMessageAlert(null);
@@ -1027,8 +1048,8 @@ export default function App() {
         ? window.location.origin
         : "";
     const text = shareUrl
-      ? `Yatırımlarım'a gel, sohbet edelim: ${shareUrl}`
-      : "Yatırımlarım'a gel, sohbet edelim.";
+      ? `Not Defterim'e gel, sohbet edelim: ${shareUrl}`
+      : "Not Defterim'e gel, sohbet edelim.";
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
@@ -1120,9 +1141,9 @@ export default function App() {
     if (!secretUnlocked || !secretInput.trim()) return;
     const clean = secretInput.trim();
     setSecretInput("");
-    const senderLabel = isReservedFdName(nickname)
+    const senderLabel = isReservedFdName(activeSessionNick)
       ? "FD"
-      : nickname.trim() || "Kullanıcı";
+      : activeSessionNick.trim() || "Kullanıcı";
     const msg = {
       id: "sec_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
       senderId: myId,
@@ -1309,7 +1330,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <Lock className={`w-4 h-4 ${tg.accentText}`} />
             <span className="font-bold text-sm tracking-wide uppercase">
-              Yatırımlarım
+              Not Defterim
             </span>
           </div>
           <button
@@ -1341,7 +1362,7 @@ export default function App() {
                 <Lock className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-base font-bold tracking-tight">Yatırımlarım</h1>
+                <h1 className="text-base font-bold tracking-tight">Not Defterim</h1>
                 <p className={`text-xs ${tg.muted}`}>Kullanıcı Girişi</p>
               </div>
             </div>
@@ -1354,7 +1375,7 @@ export default function App() {
                 <input
                   type="text"
                   maxLength={20}
-                  autoComplete="username"
+                  autoComplete="off"
                   value={nickname}
                   onChange={(e) => {
                     setNickname(e.target.value);
@@ -1399,7 +1420,7 @@ export default function App() {
         </main>
 
         <footer className={`w-full max-w-md mx-auto text-center text-[11px] ${tg.muted}`}>
-          Yatırımlarım
+          Not Defterim
         </footer>
       </div>
     );
@@ -1458,7 +1479,7 @@ export default function App() {
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <span className="font-bold text-base tracking-tight">Yatırımlarım</span>
+              <span className="font-bold text-base tracking-tight">Not Defterim</span>
               {isFdAdmin && (
                 <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">
                   FD
@@ -1889,7 +1910,7 @@ export default function App() {
                             mine ? "order-1" : "order-2"
                           } ${
                             darkTheme
-                              ? "hover:bg-white/10 text-[#9fb1a4]"
+                              ? "hover:bg-white/10 text-[#9fb1c4]"
                               : "hover:bg-black/10 text-[#475569]"
                           }`}
                           title="Mesajı Sil"
