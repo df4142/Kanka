@@ -179,7 +179,6 @@ export default function App() {
     return created;
   });
 
-  const [loginError, setLoginError] = useState("");
   const [toast, setToast] = useState("");
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -200,7 +199,6 @@ export default function App() {
   const [secretModalOpen, setSecretModalOpen] = useState(false);
   const [secretPassInput, setSecretPassInput] = useState("");
   const [secretPassConfirm, setSecretPassConfirm] = useState("");
-  const [secretError, setSecretError] = useState("");
   const [secretUnlocked, setSecretUnlocked] = useState(false);
   const [secretMessages, setSecretMessages] = useState([]);
   const [secretExpiredCount, setSecretExpiredCount] = useState(0);
@@ -401,8 +399,8 @@ export default function App() {
     setSecretUnlocked(false);
     setActiveSessionNick("");
     setNickname("");
+    setPasswordInput("");
     setEntered(false);
-    setLoginError("Erişim engellendi.");
   }, [isMyBanned, isFdAdmin, myId]);
 
   useEffect(() => {
@@ -883,21 +881,45 @@ export default function App() {
     }
   }, [dmMessages, dmPeer]);
 
+  function resetToCleanLogin() {
+    const normKey = isFdAdmin ? "fd" : myNormalizedNick;
+    if (dbRef.current && normKey) {
+      remove(ref(dbRef.current, `${DB_ROOT}/users/${normKey}`));
+      set(
+        ref(dbRef.current, `${DB_ROOT}/directory/${normKey}/lastOnlineAt`),
+        Date.now()
+      );
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
+      window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
+      window.localStorage.setItem(`${STORAGE_PREFIX}fd_authed`, "0");
+    }
+    setActiveSessionNick("");
+    setNickname("");
+    setPasswordInput("");
+    setIsFdAuthenticated(false);
+    setSecretModalOpen(false);
+    setSecretPassInput("");
+    setSecretPassConfirm("");
+    setDmPeer(null);
+    setSecretUnlocked(false);
+    setMessageAlert(null);
+    setDrawerOpen(false);
+    setEntered(false);
+  }
+
   function handleEnter(e) {
     if (e) e.preventDefault();
     const cleanNick = nickname.trim();
     const pass = passwordInput.trim();
 
-    if (!cleanNick) {
-      setLoginError("Kullanıcı adı gerekli.");
-      return;
-    }
-    if (pass.length < 4) {
-      setLoginError("Şifre en az 4 karakter olmalıdır.");
+    if (!cleanNick || pass.length < 4) {
+      resetToCleanLogin();
       return;
     }
     if (isMyBanned && !isReservedFdName(cleanNick)) {
-      setLoginError("Bu hesap erişime kapatılmıştır.");
+      resetToCleanLogin();
       return;
     }
 
@@ -923,19 +945,17 @@ export default function App() {
         setActiveSessionNick("FD");
         setNickname("");
         setIsFdAuthenticated(true);
-        setLoginError("");
         setEntered(true);
         return;
       }
       if (incomingHash !== storedFdAuth.passwordHash) {
-        setLoginError("Hatalı şifre.");
+        resetToCleanLogin();
         return;
       }
       setPasswordInput("");
       setActiveSessionNick("FD");
       setNickname("");
       setIsFdAuthenticated(true);
-      setLoginError("");
       setEntered(true);
       return;
     }
@@ -945,7 +965,7 @@ export default function App() {
     const existingHash = userPasswords[userKey];
 
     if (existingHash && existingHash !== incomingUserHash) {
-      setLoginError("Hatalı şifre.");
+      resetToCleanLogin();
       return;
     }
 
@@ -957,38 +977,11 @@ export default function App() {
     setIsFdAuthenticated(false);
     setActiveSessionNick(cleanNick);
     setNickname("");
-    setLoginError("");
     setEntered(true);
   }
 
-  function handleLogout(customError = "") {
-    const normKey = isFdAdmin ? "fd" : myNormalizedNick;
-    if (dbRef.current && normKey) {
-      remove(ref(dbRef.current, `${DB_ROOT}/users/${normKey}`));
-      set(
-        ref(dbRef.current, `${DB_ROOT}/directory/${normKey}/lastOnlineAt`),
-        Date.now()
-      );
-    }
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
-      window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
-      window.localStorage.setItem(`${STORAGE_PREFIX}fd_authed`, "0");
-    }
-    setActiveSessionNick("");
-    setNickname("");
-    setPasswordInput("");
-    setIsFdAuthenticated(false);
-    setSecretModalOpen(false);
-    setSecretPassInput("");
-    setSecretPassConfirm("");
-    setSecretError("");
-    setLoginError(typeof customError === "string" ? customError : "");
-    setDmPeer(null);
-    setSecretUnlocked(false);
-    setMessageAlert(null);
-    setDrawerOpen(false);
-    setEntered(false);
+  function handleLogout() {
+    resetToCleanLogin();
   }
 
   function handleCopyInvite() {
@@ -1025,7 +1018,6 @@ export default function App() {
     setDrawerOpen(false);
     setSecretPassInput("");
     setSecretPassConfirm("");
-    setSecretError("");
     if (secretUnlocked) {
       setDmPeer(null);
       return;
@@ -1037,14 +1029,14 @@ export default function App() {
     if (e) e.preventDefault();
     const pass = secretPassInput.trim();
     if (pass.length < 4) {
-      setSecretError("Şifre en az 4 karakter olmalıdır.");
+      resetToCleanLogin();
       return;
     }
     const incomingHash = hashSecret(pass);
 
     if (!storedSecretAuth || !storedSecretAuth.passwordHash) {
       if (secretPassConfirm.trim() !== pass) {
-        setSecretError("Şifre tekrarı eşleşmiyor.");
+        resetToCleanLogin();
         return;
       }
       const rec = {
@@ -1067,13 +1059,12 @@ export default function App() {
       setSecretModalOpen(false);
       setSecretPassInput("");
       setSecretPassConfirm("");
-      setSecretError("");
       setToast("Şifre güncellendi.");
       return;
     }
 
     if (incomingHash !== storedSecretAuth.passwordHash) {
-      handleLogout("Hatalı şifre. Tekrar giriş yapın.");
+      resetToCleanLogin();
       return;
     }
 
@@ -1082,7 +1073,6 @@ export default function App() {
     setSecretModalOpen(false);
     setSecretPassInput("");
     setSecretPassConfirm("");
-    setSecretError("");
   }
 
   function handleSendSecretMsg(e) {
@@ -1308,10 +1298,7 @@ export default function App() {
                   maxLength={20}
                   autoComplete="off"
                   value={nickname}
-                  onChange={(e) => {
-                    setNickname(e.target.value);
-                    if (loginError) setLoginError("");
-                  }}
+                  onChange={(e) => setNickname(e.target.value)}
                   placeholder="Kullanıcı adınız"
                   className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
                 />
@@ -1325,20 +1312,11 @@ export default function App() {
                   type="password"
                   autoComplete="current-password"
                   value={passwordInput}
-                  onChange={(e) => {
-                    setPasswordInput(e.target.value);
-                    if (loginError) setLoginError("");
-                  }}
+                  onChange={(e) => setPasswordInput(e.target.value)}
                   placeholder="••••••••"
                   className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#2563eb] transition ${tg.input}`}
                 />
               </div>
-
-              {loginError && (
-                <div className="text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2 text-center">
-                  {loginError}
-                </div>
-              )}
 
               <button
                 type="submit"
@@ -1952,7 +1930,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => handleLogout("")}
+                onClick={handleLogout}
                 className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left text-rose-400 ${tg.hover}`}
               >
                 <LogOut className="w-4 h-4" />
@@ -1995,10 +1973,7 @@ export default function App() {
                 type="password"
                 autoFocus
                 value={secretPassInput}
-                onChange={(e) => {
-                  setSecretPassInput(e.target.value);
-                  if (secretError) setSecretError("");
-                }}
+                onChange={(e) => setSecretPassInput(e.target.value)}
                 placeholder="Şifre (min 4 karakter)"
                 className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none ${tg.input}`}
               />
@@ -2007,19 +1982,10 @@ export default function App() {
                 <input
                   type="password"
                   value={secretPassConfirm}
-                  onChange={(e) => {
-                    setSecretPassConfirm(e.target.value);
-                    if (secretError) setSecretError("");
-                  }}
+                  onChange={(e) => setSecretPassConfirm(e.target.value)}
                   placeholder="Şifreyi tekrar gir"
                   className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none ${tg.input}`}
                 />
-              )}
-
-              {secretError && (
-                <div className="text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2 text-center">
-                  {secretError}
-                </div>
               )}
 
               <button
