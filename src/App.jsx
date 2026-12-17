@@ -123,11 +123,7 @@ function formatClock(ts) {
 
 export default function App() {
   const [nickname, setNickname] = useState("");
-  const [activeSessionNick, setActiveSessionNick] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return window.localStorage.getItem(`${STORAGE_PREFIX}nickname`) || "";
-  });
-
+  const [activeSessionNick, setActiveSessionNick] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
 
   const [darkTheme, setDarkTheme] = useState(() => {
@@ -161,26 +157,8 @@ export default function App() {
     }
   });
 
-  const [isFdAuthenticated, setIsFdAuthenticated] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(`${STORAGE_PREFIX}fd_authed`) === "1";
-  });
-
-  const [entered, setEntered] = useState(() => {
-    if (typeof window === "undefined") return false;
-    const savedNick =
-      window.localStorage.getItem(`${STORAGE_PREFIX}nickname`) || "";
-    const wasIn =
-      window.localStorage.getItem(`${STORAGE_PREFIX}entered`) === "1";
-    if (!wasIn || !savedNick.trim()) return false;
-    if (
-      isReservedFdName(savedNick) &&
-      window.localStorage.getItem(`${STORAGE_PREFIX}fd_authed`) !== "1"
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const [isFdAuthenticated, setIsFdAuthenticated] = useState(false);
+  const [entered, setEntered] = useState(false);
 
   const [myId] = useState(() => {
     if (typeof window === "undefined") return "knk_guest";
@@ -326,22 +304,15 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (entered && activeSessionNick.trim()) {
-      window.localStorage.setItem(`${STORAGE_PREFIX}nickname`, activeSessionNick);
-    } else {
-      window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
-    }
+    window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
+    window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
+    window.localStorage.setItem(`${STORAGE_PREFIX}fd_authed`, "0");
     window.localStorage.setItem(`${STORAGE_PREFIX}dark_theme`, darkTheme ? "1" : "0");
     window.localStorage.setItem(
       `${STORAGE_PREFIX}auto_clear_dm`,
       autoClearOnClose ? "1" : "0"
     );
-    window.localStorage.setItem(`${STORAGE_PREFIX}entered`, entered ? "1" : "0");
-    window.localStorage.setItem(
-      `${STORAGE_PREFIX}fd_authed`,
-      isFdAuthenticated ? "1" : "0"
-    );
-  }, [entered, activeSessionNick, darkTheme, autoClearOnClose, isFdAuthenticated]);
+  }, [darkTheme, autoClearOnClose]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1030,10 +1001,12 @@ export default function App() {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
       window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
+      window.localStorage.setItem(`${STORAGE_PREFIX}fd_authed`, "0");
     }
     setActiveSessionNick("");
     setNickname("");
     setPasswordInput("");
+    setIsFdAuthenticated(false);
     setLoginError("");
     setDmPeer(null);
     setSecretUnlocked(false);
