@@ -39,6 +39,7 @@ const FIREBASE_CONFIG =
 const STORAGE_PREFIX = "kanka_tg_";
 const DB_ROOT = "kanka";
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const ONE_HOUR_MS = 60 * 60 * 1000;
 
 const AVATAR_COLORS = [
   "bg-[#e17076]",
@@ -192,10 +193,10 @@ export default function App() {
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const [onlineUsers, setOnlineUsers] = useState([]);
-  const [recentLoginsMap, setRecentLoginsMap] = useState(() => {
+  const [directoryMap, setDirectoryMap] = useState(() => {
     if (typeof window === "undefined") return {};
     try {
-      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}login_history`);
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}directory`);
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
@@ -219,12 +220,14 @@ export default function App() {
 
   const [dmPeer, setDmPeer] = useState(null);
   const [dmMessages, setDmMessages] = useState([]);
+  const [expiredNoticeCount, setExpiredNoticeCount] = useState(0);
   const [dmInput, setDmInput] = useState("");
 
   const dbRef = useRef(null);
   const dmBottomRef = useRef(null);
   const seenMsgKeysRef = useRef(new Set());
   const initialThreadsLoadedRef = useRef(new Set());
+  const purgeInFlightRef = useRef(new Set());
 
   const isFdAdmin = entered && isReservedFdName(nickname) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
@@ -269,7 +272,7 @@ export default function App() {
   }, [darkTheme]);
 
   useEffect(() => {
-    const t = setInterval(() => setNowTick(Date.now()), 60000);
+    const t = setInterval(() => setNowTick(Date.now()), 30000);
     return () => clearInterval(t);
   }, []);
 
@@ -305,10 +308,10 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(
-      `${STORAGE_PREFIX}login_history`,
-      JSON.stringify(recentLoginsMap)
+      `${STORAGE_PREFIX}directory`,
+      JSON.stringify(directoryMap)
     );
-  }, [recentLoginsMap]);
+  }, [directoryMap]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -351,18 +354,18 @@ export default function App() {
       setBannedUsers(snap.val() || {});
     });
 
-    const unsubLogins = onValue(
-      ref(dbRef.current, `${DB_ROOT}/login_history`),
+    const unsubDirectory = onValue(
+      ref(dbRef.current, `${DB_ROOT}/directory`),
       (snap) => {
         const val = snap.val() || {};
-        setRecentLoginsMap((prev) => ({ ...prev, ...val }));
+        setDirectoryMap((prev) => ({ ...prev, ...val }));
       }
     );
 
     return () => {
       unsubFdAuth();
       unsubBans();
-      unsubLogins();
+      unsubDirectory();
     };
   }, []);
 
@@ -382,37 +385,80 @@ export default function App() {
     if (!cleanNick) return;
 
     const loginTs = Date.now();
-    const entry = {
+    const profileEntry = {
       id: myId,
       name: cleanNick,
       isAdmin: isFdAdmin,
-      lastLoginAt: loginTs,
+      lastOnlineAt: loginTs,
     };
 
-    setRecentLoginsMap((prev) => ({
+    setDirectoryMap((prev) => ({
       ...prev,
-      [myId]: { ...(prev[myId] || {}), ...entry },
+      [myId]: { ...(prev[myId] || {}), ...profileEntry },
     }));
 
     if (dbRef.current) {
       const userRef = ref(dbRef.current, `${DB_ROOT}/users/${myId}`);
+      const dirRef = ref(dbRef.current, `${DB_ROOT}/directory/${myId}`);
+
       set(userRef, {
         id: myId,
         name: cleanNick,
         isAdmin: isFdAdmin,
-        updatedAt: loginTs,
+        onlineAt: loginTs,
       });
+      set(dirRef, profileEntry);
       onDisconnect(userRef).remove();
-      set(ref(dbRef.current, `${DB_ROOT}/login_history/${myId}`), entry);
+      onDisconnect(dirRef).update({ lastOnlineAt: Date.now() });
 
       const unsubUsers = onValue(ref(dbRef.current, `${DB_ROOT}/users`), (snap) => {
         const val = snap.val() || {};
-        setOnlineUsers(Object.values(val).filter((u) => u && u.id));
+        const list = Object.values(val).filter((u) => u && u.id);
+        setOnlineUsers(list);
+        setDirectoryMap((prev) => {
+          const next = { ...prev };
+          list.forEach((u) => {
+            next[u.id] = {
+              ...(next[u.id] || {}),
+              id: u.id,
+              name: u.name,
+              isAdmin: Boolean(u.isAdmin),
+              lastOnlineAt: u.onlineAt || next[u.id]?.lastOnlineAt || Date.now(),
+            };
+          });
+          return next;
+        });
       });
 
       return () => unsubUsers();
     }
   }, [entered, nickname, isFdAdmin, myId]);
+
+  function purgeExpiredMessages(threadKey, entries, currentNow) {
+    if (!threadKey || !Array.isArray(entries) || entries.length === 0) return;
+    const expired = entries.filter(
+      (m) => m && m.ts && currentNow - Number(m.ts) >= ONE_HOUR_MS
+    );
+    if (expired.length === 0) return;
+
+    let addedCount = 0;
+    expired.forEach((m) => {
+      const key = m.fbKey || m.id;
+      if (!key || purgeInFlightRef.current.has(key)) return;
+      purgeInFlightRef.current.add(key);
+      addedCount += 1;
+      if (dbRef.current) {
+        remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}`));
+      }
+    });
+
+    if (addedCount > 0 && dbRef.current) {
+      push(ref(dbRef.current, `${DB_ROOT}/expired_notices/${threadKey}`), {
+        count: addedCount,
+        ts: currentNow,
+      });
+    }
+  }
 
   useEffect(() => {
     if (!entered || !isFdAdmin || !dbRef.current) return;
@@ -421,7 +467,9 @@ export default function App() {
       const summary = {};
       Object.entries(val).forEach(([threadKey, msgsObj]) => {
         if (!msgsObj || typeof msgsObj !== "object") return;
-        const list = Object.values(msgsObj).filter(Boolean);
+        const list = Object.entries(msgsObj)
+          .filter(([, v]) => Boolean(v))
+          .map(([k, v]) => ({ fbKey: k, ...v }));
         if (list.length === 0) return;
         const sorted = [...list].sort((a, b) => (a.ts || 0) - (b.ts || 0));
         const last = sorted[sorted.length - 1];
@@ -436,7 +484,7 @@ export default function App() {
     return () => unsubDms();
   }, [entered, isFdAdmin]);
 
-  const activeUsersMap = useMemo(() => {
+  const onlineMap = useMemo(() => {
     const map = new Map();
     onlineUsers.forEach((u) => {
       if (u && u.id && !bannedUsers[u.id]) map.set(u.id, u);
@@ -446,43 +494,73 @@ export default function App() {
         id: myId,
         name: isFdAdmin ? "FD" : nickname.trim() || "kanka",
         isAdmin: isFdAdmin,
+        onlineAt: directoryMap[myId]?.lastOnlineAt || Date.now(),
       });
     }
     return map;
-  }, [onlineUsers, bannedUsers, entered, isMyBanned, myId, isFdAdmin, nickname]);
+  }, [onlineUsers, bannedUsers, entered, isMyBanned, myId, isFdAdmin, nickname, directoryMap]);
 
-  const otherUsers = useMemo(() => {
+  const knownPeers = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase("tr");
-    return Array.from(activeUsersMap.values())
-      .filter((u) => u.id !== myId)
-      .filter((u) =>
-        q ? (u.name || "").toLocaleLowerCase("tr").includes(q) : true
-      )
-      .sort((a, b) => (a.name || "").localeCompare(b.name || "", "tr"));
-  }, [activeUsersMap, myId, searchQuery]);
+    const merged = new Map();
+
+    Object.values(directoryMap || {}).forEach((entry) => {
+      if (!entry || !entry.id || entry.id === myId) return;
+      if (bannedUsers && bannedUsers[entry.id]) return;
+      const isOnline = onlineMap.has(entry.id);
+      const liveUser = onlineMap.get(entry.id);
+      merged.set(entry.id, {
+        id: entry.id,
+        name: liveUser?.name || entry.name || "Kanka",
+        isAdmin: Boolean(liveUser?.isAdmin ?? entry.isAdmin),
+        isOnline,
+        onlineAt: liveUser?.onlineAt || entry.lastOnlineAt || 0,
+        lastOnlineAt: isOnline ? Date.now() : entry.lastOnlineAt || 0,
+      });
+    });
+
+    onlineMap.forEach((u, id) => {
+      if (id === myId || merged.has(id)) return;
+      merged.set(id, {
+        id,
+        name: u.name || "Kanka",
+        isAdmin: Boolean(u.isAdmin),
+        isOnline: true,
+        onlineAt: u.onlineAt || Date.now(),
+        lastOnlineAt: Date.now(),
+      });
+    });
+
+    return Array.from(merged.values())
+      .filter((u) => (q ? (u.name || "").toLocaleLowerCase("tr").includes(q) : true))
+      .sort((a, b) => {
+        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+        return Number(b.lastOnlineAt || 0) - Number(a.lastOnlineAt || 0);
+      });
+  }, [directoryMap, onlineMap, bannedUsers, myId, searchQuery]);
 
   const last24hLogins = useMemo(() => {
     const cutoff = nowTick - TWENTY_FOUR_HOURS_MS;
-    return Object.values(recentLoginsMap || {})
-      .filter((e) => e && e.id && Number(e.lastLoginAt || 0) >= cutoff)
-      .sort((a, b) => Number(b.lastLoginAt || 0) - Number(a.lastLoginAt || 0));
-  }, [recentLoginsMap, nowTick]);
+    return Object.values(directoryMap || {})
+      .filter((e) => e && e.id && Number(e.lastOnlineAt || 0) >= cutoff)
+      .sort((a, b) => Number(b.lastOnlineAt || 0) - Number(a.lastOnlineAt || 0));
+  }, [directoryMap, nowTick]);
 
   const userNameById = useMemo(() => {
     const map = {};
-    Object.values(recentLoginsMap || {}).forEach((e) => {
+    Object.values(directoryMap || {}).forEach((e) => {
       if (e && e.id) map[e.id] = e.name || e.id;
     });
-    activeUsersMap.forEach((u) => {
-      if (u && u.id) map[u.id] = u.name || u.id;
+    onlineMap.forEach((u, id) => {
+      map[id] = u.name || id;
     });
     return map;
-  }, [recentLoginsMap, activeUsersMap]);
+  }, [directoryMap, onlineMap]);
 
   useEffect(() => {
-    if (!entered || !dbRef.current || otherUsers.length === 0) return;
+    if (!entered || !dbRef.current || knownPeers.length === 0) return;
 
-    const unsubs = otherUsers.map((peer) => {
+    const unsubs = knownPeers.map((peer) => {
       const threadKey = buildDmThreadKey(myId, peer.id);
       const threadRef = ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`);
 
@@ -492,21 +570,33 @@ export default function App() {
           .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
           .sort((a, b) => (a.ts || 0) - (b.ts || 0));
 
-        if (entries.length > 0) {
-          const last = entries[entries.length - 1];
+        purgeExpiredMessages(threadKey, entries, Date.now());
+
+        const validEntries = entries.filter(
+          (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
+        );
+
+        if (validEntries.length > 0) {
+          const last = validEntries[validEntries.length - 1];
           setLastMsgByPeer((prev) => ({ ...prev, [peer.id]: last }));
+        } else {
+          setLastMsgByPeer((prev) => {
+            const next = { ...prev };
+            delete next[peer.id];
+            return next;
+          });
         }
 
         if (!initialThreadsLoadedRef.current.has(threadKey)) {
           initialThreadsLoadedRef.current.add(threadKey);
-          entries.forEach((m) => {
+          validEntries.forEach((m) => {
             const k = m.fbKey || m.id;
             if (k) seenMsgKeysRef.current.add(k);
           });
           return;
         }
 
-        entries.forEach((m) => {
+        validEntries.forEach((m) => {
           const k = m.fbKey || m.id;
           if (!k || seenMsgKeysRef.current.has(k)) return;
           seenMsgKeysRef.current.add(k);
@@ -526,24 +616,50 @@ export default function App() {
     });
 
     return () => unsubs.forEach((fn) => fn && fn());
-  }, [entered, otherUsers, myId, dmPeer]);
+  }, [entered, knownPeers, myId, dmPeer]);
 
   useEffect(() => {
     if (!entered || !dmPeer || !dmPeer.id) {
       setDmMessages([]);
+      setExpiredNoticeCount(0);
       return;
     }
     if (!dbRef.current) return;
+
     const threadKey = buildDmThreadKey(myId, dmPeer.id);
     const threadRef = ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`);
-    return onValue(threadRef, (snap) => {
+    const expiredRef = ref(
+      dbRef.current,
+      `${DB_ROOT}/expired_notices/${threadKey}`
+    );
+
+    const unsubMsgs = onValue(threadRef, (snap) => {
       const val = snap.val() || {};
-      const arr = Object.entries(val)
+      const entries = Object.entries(val)
         .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
         .sort((a, b) => (a.ts || 0) - (b.ts || 0));
-      setDmMessages(arr.slice(-150));
+
+      purgeExpiredMessages(threadKey, entries, Date.now());
+      const active = entries.filter(
+        (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
+      );
+      setDmMessages(active.slice(-150));
     });
-  }, [entered, dmPeer, myId]);
+
+    const unsubExpired = onValue(expiredRef, (snap) => {
+      const val = snap.val() || {};
+      const total = Object.values(val).reduce(
+        (acc, item) => acc + (Number(item?.count) || 1),
+        0
+      );
+      setExpiredNoticeCount(total);
+    });
+
+    return () => {
+      unsubMsgs();
+      unsubExpired();
+    };
+  }, [entered, dmPeer, myId, nowTick]);
 
   useEffect(() => {
     if (dmPeer && dmBottomRef.current) {
@@ -629,6 +745,7 @@ export default function App() {
   function handleLogout() {
     if (dbRef.current) {
       remove(ref(dbRef.current, `${DB_ROOT}/users/${myId}`));
+      set(ref(dbRef.current, `${DB_ROOT}/directory/${myId}/lastOnlineAt`), Date.now());
     }
     setPasswordInput("");
     setDmPeer(null);
@@ -666,13 +783,28 @@ export default function App() {
     setDmPeer(peer);
   }
 
+  function handleDeleteSingleMessage(msg) {
+    if (!dmPeer || !dmPeer.id || !msg) return;
+    const threadKey = buildDmThreadKey(myId, dmPeer.id);
+    const key = msg.fbKey || msg.id;
+    if (key && dbRef.current) {
+      remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}`));
+    }
+    setDmMessages((prev) =>
+      prev.filter((item) => (item.fbKey || item.id) !== key)
+    );
+    setToast("Mesaj silindi.");
+  }
+
   function deleteThreadByKey(threadKey, label = "Sohbet") {
     if (!threadKey) return;
     if (dbRef.current) {
       remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`));
+      remove(ref(dbRef.current, `${DB_ROOT}/expired_notices/${threadKey}`));
     }
     if (dmPeer && buildDmThreadKey(myId, dmPeer.id) === threadKey) {
       setDmMessages([]);
+      setExpiredNoticeCount(0);
     }
     setToast(`${label} temizlendi.`);
   }
@@ -681,10 +813,12 @@ export default function App() {
     if (!isFdAdmin) return;
     if (dbRef.current) {
       remove(ref(dbRef.current, `${DB_ROOT}/dms`));
+      remove(ref(dbRef.current, `${DB_ROOT}/expired_notices`));
     }
     setAllDmMeta({});
     setDmMessages([]);
-    setToast("Tüm kayıtlar temizlendi.");
+    setExpiredNoticeCount(0);
+    setToast("Tüm sohbetler silindi.");
   }
 
   function handleCloseDm() {
@@ -692,8 +826,10 @@ export default function App() {
       const threadKey = buildDmThreadKey(myId, dmPeer.id);
       if (dbRef.current) {
         remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`));
+        remove(ref(dbRef.current, `${DB_ROOT}/expired_notices/${threadKey}`));
       }
       setDmMessages([]);
+      setExpiredNoticeCount(0);
       setToast("Sohbet kapatılırken silindi.");
     }
     setDmPeer(null);
@@ -759,7 +895,7 @@ export default function App() {
     return `${a} ↔ ${b}`;
   }
 
-  const totalOnline = activeUsersMap.size;
+  const totalOnline = onlineMap.size;
   const dmMetaList = useMemo(
     () =>
       Object.values(allDmMeta || {}).sort(
@@ -809,15 +945,13 @@ export default function App() {
               </div>
               <div>
                 <h1 className="text-lg font-bold tracking-tight">kanka</h1>
-                <p className={`text-xs ${tg.muted}`}>Müşteri / Kullanıcı Girişi</p>
+                <p className={`text-xs ${tg.muted}`}>Kullanıcı Girişi</p>
               </div>
             </div>
 
             <form onSubmit={handleEnter} className="space-y-4">
               <div className="space-y-1.5">
-                <label
-                  className={`block text-xs font-semibold ${tg.muted}`}
-                >
+                <label className={`block text-xs font-semibold ${tg.muted}`}>
                   Kullanıcı Adı
                 </label>
                 <input
@@ -835,9 +969,7 @@ export default function App() {
               </div>
 
               <div className="space-y-1.5">
-                <label
-                  className={`block text-xs font-semibold ${tg.muted}`}
-                >
+                <label className={`block text-xs font-semibold ${tg.muted}`}>
                   Şifre
                 </label>
                 <input
@@ -870,7 +1002,7 @@ export default function App() {
         </main>
 
         <footer className={`w-full max-w-md mx-auto text-center text-[11px] ${tg.muted}`}>
-          kanka • Güvenli Erişim
+          kanka
         </footer>
       </div>
     );
@@ -944,7 +1076,7 @@ export default function App() {
                   type="button"
                   onClick={() => setShowAdminModal(true)}
                   className="p-2 rounded-full hover:bg-white/10 transition"
-                  title="FD Yönetim Paneli"
+                  title="FD Yönetim"
                 >
                   <Shield className="w-5 h-5 text-amber-300" />
                 </button>
@@ -953,7 +1085,7 @@ export default function App() {
                 type="button"
                 onClick={handleCopyInvite}
                 className="p-2 rounded-full hover:bg-white/10 transition"
-                title="Davet Bağlantısını Kopyala"
+                title="Bağlantıyı Kopyala"
               >
                 {copiedInvite ? (
                   <Check className="w-5 h-5 text-emerald-300" />
@@ -985,7 +1117,7 @@ export default function App() {
           </div>
 
           <div className="flex-1 overflow-y-auto">
-            {otherUsers.length === 0 ? (
+            {knownPeers.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-4">
                 <div
                   className={`w-16 h-16 rounded-full flex items-center justify-center ${
@@ -1004,10 +1136,14 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              otherUsers.map((peer) => {
+              knownPeers.map((peer) => {
                 const unread = unreadByPeer[peer.id] || 0;
                 const lastMsg = lastMsgByPeer[peer.id];
                 const isSelected = dmPeer && dmPeer.id === peer.id;
+                const presenceLabel = peer.isOnline
+                  ? `çevrimiçi • ${formatClock(peer.onlineAt)}`
+                  : `son çevrimiçi: ${formatClock(peer.lastOnlineAt)}`;
+
                 return (
                   <button
                     key={peer.id}
@@ -1025,7 +1161,11 @@ export default function App() {
                       >
                         {getInitials(peer.name)}
                       </div>
-                      <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#17212b]" />
+                      <span
+                        className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-[#17212b] ${
+                          peer.isOnline ? "bg-emerald-500" : "bg-slate-400"
+                        }`}
+                      />
                     </div>
 
                     <div className="min-w-0 flex-1">
@@ -1045,7 +1185,7 @@ export default function App() {
                             isSelected && darkTheme ? "text-white/80" : tg.muted
                           }`}
                         >
-                          {lastMsg ? formatClock(lastMsg.ts) : ""}
+                          {lastMsg ? formatClock(lastMsg.ts) : formatClock(peer.lastOnlineAt)}
                         </span>
                       </div>
 
@@ -1059,13 +1199,20 @@ export default function App() {
                             ? `${lastMsg.senderId === myId ? "Sen: " : ""}${
                                 lastMsg.text
                               }`
-                            : ""}
+                            : presenceLabel}
                         </p>
                         {unread > 0 && (
                           <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#2481cc] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
                             {unread}
                           </span>
                         )}
+                      </div>
+                      <div
+                        className={`text-[10px] truncate mt-0.5 ${
+                          peer.isOnline ? "text-emerald-400" : tg.muted
+                        }`}
+                      >
+                        {presenceLabel}
                       </div>
                     </div>
                   </button>
@@ -1106,7 +1253,10 @@ export default function App() {
                       {dmPeer.name}
                     </div>
                     <div className="text-[11px] text-white/75 truncate leading-tight">
-                      {autoClearOnClose ? "kapatınca sil" : ""}
+                      {dmPeer.isOnline
+                        ? `çevrimiçi (${formatClock(dmPeer.onlineAt)})`
+                        : `son çevrimiçi: ${formatClock(dmPeer.lastOnlineAt)}`}
+                      {autoClearOnClose ? " • kapatınca sil" : ""}
                     </div>
                   </div>
                 </div>
@@ -1128,7 +1278,7 @@ export default function App() {
                       deleteThreadByKey(buildDmThreadKey(myId, dmPeer.id), dmPeer.name)
                     }
                     className="p-2 rounded-full hover:bg-white/10 transition"
-                    title="Temizle"
+                    title="Tümünü Sil"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1144,6 +1294,20 @@ export default function App() {
               </header>
 
               <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2">
+                {expiredNoticeCount > 0 && (
+                  <div className="flex justify-center">
+                    <div
+                      className={`px-3 py-1 rounded-xl text-[11px] italic ${
+                        darkTheme
+                          ? "bg-[#182533] text-[#9fb1c4]"
+                          : "bg-white/85 text-[#475569]"
+                      }`}
+                    >
+                      {expiredNoticeCount} mesaj zaman aşımından dolayı silindi
+                    </div>
+                  </div>
+                )}
+
                 {dmMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <div
@@ -1162,10 +1326,25 @@ export default function App() {
                     return (
                       <div
                         key={m.fbKey || m.id}
-                        className={`flex ${mine ? "justify-end" : "justify-start"}`}
+                        className={`flex items-center gap-1.5 ${
+                          mine ? "justify-end" : "justify-start"
+                        }`}
                       >
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSingleMessage(m)}
+                          className={`p-1.5 rounded-full transition opacity-70 hover:opacity-100 ${
+                            mine ? "order-1" : "order-2"
+                          } ${darkTheme ? "hover:bg-white/10 text-[#9fb1a4]" : "hover:bg-black/10 text-[#475569]"}`}
+                          title="Mesajı Sil"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+
                         <div
-                          className={`max-w-[78%] sm:max-w-[65%] px-3.5 py-2 rounded-2xl shadow-sm text-sm leading-relaxed ${
+                          className={`${
+                            mine ? "order-2" : "order-1"
+                          } max-w-[78%] sm:max-w-[65%] px-3.5 py-2 rounded-2xl shadow-sm text-sm leading-relaxed ${
                             mine
                               ? `${tg.msgOut} rounded-br-sm`
                               : `${tg.msgIn} rounded-bl-sm`
@@ -1264,9 +1443,7 @@ export default function App() {
                     </span>
                   )}
                 </div>
-                <div className="text-xs text-white/75">
-                  {totalOnline} aktif
-                </div>
+                <div className="text-xs text-white/75">{totalOnline} aktif</div>
               </div>
             </div>
 
@@ -1456,7 +1633,7 @@ export default function App() {
                   </p>
                 ) : (
                   last24hLogins.map((entry) => {
-                    const online = activeUsersMap.has(entry.id);
+                    const online = onlineMap.has(entry.id);
                     const banned = Boolean(bannedUsers && bannedUsers[entry.id]);
                     return (
                       <div
@@ -1477,7 +1654,7 @@ export default function App() {
                               className={`text-[11px] flex items-center gap-1 ${tg.muted}`}
                             >
                               <Clock className="w-3 h-3" />
-                              {formatRelativeTime(entry.lastLoginAt)}
+                              {formatClock(entry.lastOnlineAt)} • {formatRelativeTime(entry.lastOnlineAt)}
                             </div>
                           </div>
                         </div>
