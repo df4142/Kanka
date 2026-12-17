@@ -199,7 +199,6 @@ export default function App() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
-  // ÖZEL ODA STATE'LERİ
   const [storedSecretAuth, setStoredSecretAuth] = useState(() => {
     if (typeof window === "undefined") return null;
     try {
@@ -258,7 +257,7 @@ export default function App() {
 
   const isFdAdmin = entered && isReservedFdName(nickname) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
-  const myDisplayNick = isFdAdmin ? "FD" : nickname.trim();
+  const myDisplayNick = isFdAdmin ? "FD" : nickname.trim() || "Kullanıcı";
   const myNormalizedNick = normalizeNick(myDisplayNick);
 
   const tg = useMemo(() => {
@@ -531,7 +530,6 @@ export default function App() {
     return () => unsubDms();
   }, [entered, isFdAdmin]);
 
-  // ÖZEL ODA MESAJLARI & 1 SAAT ZAMAN AŞIMI
   useEffect(() => {
     if (!entered || !secretUnlocked) {
       setSecretMessages([]);
@@ -1008,10 +1006,13 @@ export default function App() {
     if (!secretUnlocked || !secretInput.trim()) return;
     const clean = secretInput.trim();
     setSecretInput("");
+    const senderLabel = isReservedFdName(nickname)
+      ? "FD"
+      : nickname.trim() || "Kullanıcı";
     const msg = {
       id: "sec_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
       senderId: myId,
-      senderName: myDisplayNick,
+      senderName: senderLabel,
       text: clean,
       ts: Date.now(),
     };
@@ -1168,7 +1169,6 @@ export default function App() {
     [allDmMeta]
   );
 
-  // ---------------- BANKA TARZI SADE GİRİŞ EKRANI ----------------
   if (!entered) {
     return (
       <div className={`min-h-screen ${tg.bg} flex flex-col justify-between p-4`}>
@@ -1272,7 +1272,6 @@ export default function App() {
     );
   }
 
-  // ---------------- ANA TELEGRAM ARAYÜZÜ ----------------
   return (
     <div className={`h-screen w-screen overflow-hidden flex flex-col ${tg.bg}`}>
       {toast && (
@@ -1570,6 +1569,9 @@ export default function App() {
                 ) : (
                   secretMessages.map((m) => {
                     const mine = m.senderId === myId;
+                    const authorLabel =
+                      (m.senderName && String(m.senderName).trim()) ||
+                      (mine ? myDisplayNick : "Kullanıcı");
                     return (
                       <div
                         key={m.fbKey || m.id}
@@ -1601,11 +1603,9 @@ export default function App() {
                               : `${tg.msgIn} rounded-bl-sm`
                           }`}
                         >
-                          {!mine && m.senderName && (
-                            <div className="text-[10px] font-bold opacity-80 mb-0.5">
-                              {m.senderName}
-                            </div>
-                          )}
+                          <div className="text-[10px] font-bold opacity-85 mb-0.5">
+                            {authorLabel}
+                          </div>
                           <div className="break-words whitespace-pre-wrap">
                             {m.text}
                           </div>
@@ -1838,7 +1838,6 @@ export default function App() {
         </main>
       </div>
 
-      {/* SOL MENÜ */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -1962,7 +1961,6 @@ export default function App() {
         </div>
       )}
 
-      {/* ÖZEL ALAN ŞİFRE EKRANI */}
       {secretModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
@@ -2033,7 +2031,6 @@ export default function App() {
         </div>
       )}
 
-      {/* FD YÖNETİM PANELİ */}
       {isFdAdmin && showAdminModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div
