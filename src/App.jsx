@@ -15,8 +15,6 @@ import {
   Shield,
   Lock,
   Ban,
-  Sun,
-  Moon,
   Share2,
   Check,
   CheckCheck,
@@ -41,6 +39,24 @@ const STORAGE_PREFIX = "kanka_tg_";
 const DB_ROOT = "kanka";
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
+
+const DARK_THEME = {
+  bg: "bg-[#0b131e] text-[#f5f5f5]",
+  panel: "bg-[#17212b] text-[#f5f5f5]",
+  header: "bg-[#17212b] border-[#0e1621] text-white",
+  hover: "hover:bg-[#202b36]",
+  activeRow: "bg-[#2b5278]",
+  border: "border-[#0e1621]",
+  divider: "border-[#232e3c]",
+  input:
+    "bg-[#242f3d] text-white placeholder-[#708499] border border-[#2f3d4f]",
+  muted: "text-[#7f91a4]",
+  chatBg: "bg-[#0e1621]",
+  msgOut: "bg-[#2b87d1] text-white border border-[#4aa3eb]/40",
+  msgIn: "bg-[#263849] text-[#f5f5f5] border border-[#3a5268]/50",
+  accent: "bg-[#1d4ed8] hover:bg-[#1e40af] text-white",
+  accentText: "text-[#60a5fa]",
+};
 
 const AVATAR_COLORS = [
   "bg-[#e17076]",
@@ -125,12 +141,6 @@ export default function App() {
   const [nickname, setNickname] = useState("");
   const [activeSessionNick, setActiveSessionNick] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
-
-  const [darkTheme, setDarkTheme] = useState(() => {
-    if (typeof window === "undefined") return true;
-    const saved = window.localStorage.getItem(`${STORAGE_PREFIX}dark_theme`);
-    return saved === null ? true : saved === "1";
-  });
 
   const [autoClearOnClose, setAutoClearOnClose] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -245,51 +255,13 @@ export default function App() {
   const purgeInFlightRef = useRef(new Set());
   const loggedSessionRef = useRef("");
 
+  const tg = DARK_THEME;
   const effectiveNick = entered ? activeSessionNick : nickname;
   const isFdAdmin =
     entered && isReservedFdName(effectiveNick) && isFdAuthenticated;
   const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
   const myDisplayNick = isFdAdmin ? "FD" : effectiveNick.trim() || "Kullanıcı";
   const myNormalizedNick = normalizeNick(myDisplayNick);
-
-  const tg = useMemo(() => {
-    if (darkTheme) {
-      return {
-        bg: "bg-[#0b131e] text-[#f5f5f5]",
-        panel: "bg-[#17212b] text-[#f5f5f5]",
-        header: "bg-[#17212b] border-[#0e1621] text-white",
-        hover: "hover:bg-[#202b36]",
-        activeRow: "bg-[#2b5278]",
-        border: "border-[#0e1621]",
-        divider: "border-[#232e3c]",
-        input:
-          "bg-[#242f3d] text-white placeholder-[#708499] border border-[#2f3d4f]",
-        muted: "text-[#7f91a4]",
-        chatBg: "bg-[#0e1621]",
-        msgOut: "bg-[#2b87d1] text-white border border-[#4aa3eb]/40",
-        msgIn: "bg-[#263849] text-[#f5f5f5] border border-[#3a5268]/50",
-        accent: "bg-[#1d4ed8] hover:bg-[#1e40af] text-white",
-        accentText: "text-[#60a5fa]",
-      };
-    }
-    return {
-      bg: "bg-[#eef2f6] text-[#111b21]",
-      panel: "bg-white text-[#111b21]",
-      header: "bg-[#1e3a5f] border-[#172d4a] text-white",
-      hover: "hover:bg-[#f1f3f5]",
-      activeRow: "bg-[#e6f0f8]",
-      border: "border-[#e4e8ec]",
-      divider: "border-[#e2e8f0]",
-      input:
-        "bg-[#f8fafc] text-[#111b21] placeholder-[#8292a0] border border-[#cbd5e1]",
-      muted: "text-[#64748b]",
-      chatBg: "bg-[#8db5c0]/30",
-      msgOut: "bg-[#cdeffd] text-[#0c3547] border border-[#9adcf8]",
-      msgIn: "bg-[#efe9ff] text-[#281b4c] border border-[#d6cbfa]",
-      accent: "bg-[#1e3a5f] hover:bg-[#172d4a] text-white",
-      accentText: "text-[#1e3a5f]",
-    };
-  }, [darkTheme]);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 30000);
@@ -307,12 +279,12 @@ export default function App() {
     window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
     window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
     window.localStorage.setItem(`${STORAGE_PREFIX}fd_authed`, "0");
-    window.localStorage.setItem(`${STORAGE_PREFIX}dark_theme`, darkTheme ? "1" : "0");
+    window.localStorage.setItem(`${STORAGE_PREFIX}dark_theme`, "1");
     window.localStorage.setItem(
       `${STORAGE_PREFIX}auto_clear_dm`,
       autoClearOnClose ? "1" : "0"
     );
-  }, [darkTheme, autoClearOnClose]);
+  }, [autoClearOnClose]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -989,7 +961,7 @@ export default function App() {
     setEntered(true);
   }
 
-  function handleLogout() {
+  function handleLogout(customError = "") {
     const normKey = isFdAdmin ? "fd" : myNormalizedNick;
     if (dbRef.current && normKey) {
       remove(ref(dbRef.current, `${DB_ROOT}/users/${normKey}`));
@@ -1007,7 +979,11 @@ export default function App() {
     setNickname("");
     setPasswordInput("");
     setIsFdAuthenticated(false);
-    setLoginError("");
+    setSecretModalOpen(false);
+    setSecretPassInput("");
+    setSecretPassConfirm("");
+    setSecretError("");
+    setLoginError(typeof customError === "string" ? customError : "");
     setDmPeer(null);
     setSecretUnlocked(false);
     setMessageAlert(null);
@@ -1097,7 +1073,7 @@ export default function App() {
     }
 
     if (incomingHash !== storedSecretAuth.passwordHash) {
-      setSecretError("Hatalı şifre.");
+      handleLogout("Hatalı şifre. Tekrar giriş yapın.");
       return;
     }
 
@@ -1306,18 +1282,6 @@ export default function App() {
               Not Defterim
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setDarkTheme((d) => !d)}
-            className={`p-2 rounded-lg border ${tg.divider} ${tg.panel}`}
-            title="Tema"
-          >
-            {darkTheme ? (
-              <Sun className="w-4 h-4 text-amber-300" />
-            ) : (
-              <Moon className="w-4 h-4 text-[#1e3a5f]" />
-            )}
-          </button>
         </header>
 
         <main className="w-full max-w-sm mx-auto my-auto">
@@ -1325,13 +1289,7 @@ export default function App() {
             className={`${tg.panel} rounded-2xl shadow-xl border ${tg.divider} p-5 space-y-4`}
           >
             <div className="flex items-center gap-3 pb-2.5 border-b border-white/10">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                  darkTheme
-                    ? "bg-[#1e3a5f] text-sky-300"
-                    : "bg-[#eef2f6] text-[#1e3a5f]"
-                }`}
-              >
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[#1e3a5f] text-sky-300">
                 <Lock className="w-5 h-5" />
               </div>
               <div>
@@ -1509,11 +1467,7 @@ export default function App() {
           <div className="flex-1 min-h-0 overflow-y-auto">
             {knownPeers.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-3">
-                <div
-                  className={`w-14 h-14 rounded-full flex items-center justify-center ${
-                    darkTheme ? "bg-[#202b36]" : "bg-[#e8f4fc]"
-                  }`}
-                >
+                <div className="w-14 h-14 rounded-full flex items-center justify-center bg-[#202b36]">
                   <Users className={`w-7 h-7 ${tg.accentText}`} />
                 </div>
                 <button
@@ -1572,7 +1526,7 @@ export default function App() {
                         </div>
                         <span
                           className={`text-[11px] shrink-0 ${
-                            isSelected && darkTheme ? "text-white/80" : tg.muted
+                            isSelected ? "text-white/80" : tg.muted
                           }`}
                         >
                           {lastMsg
@@ -1584,7 +1538,7 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2 mt-0.5">
                         <p
                           className={`text-xs truncate ${
-                            isSelected && darkTheme ? "text-white/80" : tg.muted
+                            isSelected ? "text-white/80" : tg.muted
                           }`}
                         >
                           {lastMsg
@@ -1659,13 +1613,7 @@ export default function App() {
               <div className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-2.5 space-y-2">
                 {secretExpiredCount > 0 && (
                   <div className="flex justify-center">
-                    <div
-                      className={`px-3 py-1 rounded-xl text-[11px] italic ${
-                        darkTheme
-                          ? "bg-[#182533] text-[#9fb1c4]"
-                          : "bg-white/85 text-[#475569]"
-                      }`}
-                    >
+                    <div className="px-3 py-1 rounded-xl text-[11px] italic bg-[#182533] text-[#9fb1c4]">
                       {secretExpiredCount} mesaj zaman aşımı nedeniyle silindi
                     </div>
                   </div>
@@ -1673,13 +1621,7 @@ export default function App() {
 
                 {secretMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
-                    <div
-                      className={`px-3.5 py-1.5 rounded-2xl text-xs shadow-sm ${
-                        darkTheme
-                          ? "bg-[#182533] text-[#7f91a4]"
-                          : "bg-white/80 text-[#556]"
-                      }`}
-                    >
+                    <div className="px-3.5 py-1.5 rounded-2xl text-xs shadow-sm bg-[#182533] text-[#7f91a4]">
                       Mesaj yok
                     </div>
                   </div>
@@ -1701,11 +1643,7 @@ export default function App() {
                           onClick={() => handleDeleteSecretMsg(m)}
                           className={`p-1 rounded-full transition opacity-70 hover:opacity-100 ${
                             mine ? "order-1" : "order-2"
-                          } ${
-                            darkTheme
-                              ? "hover:bg-white/10 text-[#9fb1c4]"
-                              : "hover:bg-black/10 text-[#475569]"
-                          }`}
+                          } hover:bg-white/10 text-[#9fb1c4]`}
                           title="Mesajı Sil"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1728,13 +1666,7 @@ export default function App() {
                           </div>
                           <div
                             className={`flex items-center justify-end gap-1 text-[10px] mt-0.5 ${
-                              mine
-                                ? darkTheme
-                                  ? "text-white/75"
-                                  : "text-[#175975]"
-                                : darkTheme
-                                ? "text-[#b6cce0]"
-                                : "text-[#58448c]"
+                              mine ? "text-white/75" : "text-[#b6cce0]"
                             }`}
                           >
                             <span>{formatClock(m.ts)}</span>
@@ -1842,13 +1774,7 @@ export default function App() {
               <div className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-2.5 space-y-2">
                 {expiredNoticeCount > 0 && (
                   <div className="flex justify-center">
-                    <div
-                      className={`px-3 py-1 rounded-xl text-[11px] italic ${
-                        darkTheme
-                          ? "bg-[#182533] text-[#9fb1c4]"
-                          : "bg-white/85 text-[#475569]"
-                      }`}
-                    >
+                    <div className="px-3 py-1 rounded-xl text-[11px] italic bg-[#182533] text-[#9fb1c4]">
                       {expiredNoticeCount} mesaj zaman aşımı nedeniyle silindi
                     </div>
                   </div>
@@ -1856,13 +1782,7 @@ export default function App() {
 
                 {dmMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
-                    <div
-                      className={`px-3.5 py-1.5 rounded-2xl text-xs shadow-sm ${
-                        darkTheme
-                          ? "bg-[#182533] text-[#7f91a4]"
-                          : "bg-white/80 text-[#556]"
-                      }`}
-                    >
+                    <div className="px-3.5 py-1.5 rounded-2xl text-xs shadow-sm bg-[#182533] text-[#7f91a4]">
                       Mesaj yok
                     </div>
                   </div>
@@ -1881,11 +1801,7 @@ export default function App() {
                           onClick={() => handleDeleteSingleMessage(m)}
                           className={`p-1 rounded-full transition opacity-70 hover:opacity-100 ${
                             mine ? "order-1" : "order-2"
-                          } ${
-                            darkTheme
-                              ? "hover:bg-white/10 text-[#9fb1c4]"
-                              : "hover:bg-black/10 text-[#475569]"
-                          }`}
+                          } hover:bg-white/10 text-[#9fb1c4]`}
                           title="Mesajı Sil"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1905,13 +1821,7 @@ export default function App() {
                           </div>
                           <div
                             className={`flex items-center justify-end gap-1 text-[10px] mt-0.5 ${
-                              mine
-                                ? darkTheme
-                                  ? "text-white/75"
-                                  : "text-[#175975]"
-                                : darkTheme
-                                ? "text-[#b6cce0]"
-                                : "text-[#58448c]"
+                              mine ? "text-white/75" : "text-[#b6cce0]"
                             }`}
                           >
                             <span>{formatClock(m.ts)}</span>
@@ -1973,18 +1883,6 @@ export default function App() {
                 >
                   {getInitials(myDisplayNick)}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDarkTheme((d) => !d)}
-                  className="p-2 rounded-full bg-white/10 hover:bg-white/20"
-                  title="Tema Değiştir"
-                >
-                  {darkTheme ? (
-                    <Sun className="w-4 h-4" />
-                  ) : (
-                    <Moon className="w-4 h-4" />
-                  )}
-                </button>
               </div>
               <div>
                 <div className="font-bold text-sm flex items-center gap-1.5">
@@ -2050,24 +1948,11 @@ export default function App() {
                 <span>Bağlantıyı Kopyala</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setDarkTheme((d) => !d)}
-                className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left ${tg.hover}`}
-              >
-                {darkTheme ? (
-                  <Sun className="w-4 h-4 text-amber-300" />
-                ) : (
-                  <Moon className={`w-4 h-4 ${tg.muted}`} />
-                )}
-                <span>{darkTheme ? "Açık Tema" : "Koyu Tema"}</span>
-              </button>
-
               <div className={`my-1.5 border-t ${tg.divider}`} />
 
               <button
                 type="button"
-                onClick={handleLogout}
+                onClick={() => handleLogout("")}
                 className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left text-rose-400 ${tg.hover}`}
               >
                 <LogOut className="w-4 h-4" />
@@ -2227,9 +2112,7 @@ export default function App() {
                     dmMetaList.map((item) => (
                       <div
                         key={item.threadKey}
-                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
-                          darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
-                        }`}
+                        className="p-3 rounded-xl flex items-center justify-between gap-2 text-xs bg-[#202b36]"
                       >
                         <div className="min-w-0">
                           <div className="font-bold truncate">
@@ -2270,9 +2153,7 @@ export default function App() {
                     return (
                       <div
                         key={entry.key}
-                        className={`p-3 rounded-xl flex items-start justify-between gap-2 text-xs ${
-                          darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
-                        }`}
+                        className="p-3 rounded-xl flex items-start justify-between gap-2 text-xs bg-[#202b36]"
                       >
                         <div className="flex items-start gap-2.5 min-w-0">
                           <span
@@ -2320,9 +2201,7 @@ export default function App() {
                   Object.values(bannedUsers).map((b) => (
                     <div
                       key={b.id}
-                      className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
-                        darkTheme ? "bg-[#202b36]" : "bg-[#f1f3f5]"
-                      }`}
+                      className="p-3 rounded-xl flex items-center justify-between gap-2 text-xs bg-[#202b36]"
                     >
                       <span className="font-bold truncate">{b.name}</span>
                       <button
