@@ -374,7 +374,7 @@ export default function App() {
       const app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
       dbRef.current = getDatabase(app);
     } catch (err) {
-      console.error("kanka Firebase başlatılamadı:", err);
+      console.error("Yatırımlarım Firebase başlatılamadı:", err);
     }
   }, []);
 
@@ -1027,8 +1027,8 @@ export default function App() {
         ? window.location.origin
         : "";
     const text = shareUrl
-      ? `kanka'ya gel, sohbet edelim: ${shareUrl}`
-      : "kanka'ya gel, sohbet edelim.";
+      ? `Yatırımlarım'a gel, sohbet edelim: ${shareUrl}`
+      : "Yatırımlarım'a gel, sohbet edelim.";
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
@@ -1309,7 +1309,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <Lock className={`w-4 h-4 ${tg.accentText}`} />
             <span className="font-bold text-sm tracking-wide uppercase">
-              kanka
+              Yatırımlarım
             </span>
           </div>
           <button
@@ -1341,7 +1341,7 @@ export default function App() {
                 <Lock className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-base font-bold tracking-tight">kanka</h1>
+                <h1 className="text-base font-bold tracking-tight">Yatırımlarım</h1>
                 <p className={`text-xs ${tg.muted}`}>Kullanıcı Girişi</p>
               </div>
             </div>
@@ -1399,7 +1399,7 @@ export default function App() {
         </main>
 
         <footer className={`w-full max-w-md mx-auto text-center text-[11px] ${tg.muted}`}>
-          kanka
+          Yatırımlarım
         </footer>
       </div>
     );
@@ -1458,7 +1458,7 @@ export default function App() {
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <span className="font-bold text-base tracking-tight">kanka</span>
+              <span className="font-bold text-base tracking-tight">Yatırımlarım</span>
               {isFdAdmin && (
                 <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">
                   FD
@@ -1889,7 +1889,7 @@ export default function App() {
                             mine ? "order-1" : "order-2"
                           } ${
                             darkTheme
-                              ? "hover:bg-white/10 text-[#9fb1c4]"
+                              ? "hover:bg-white/10 text-[#9fb1a4]"
                               : "hover:bg-black/10 text-[#475569]"
                           }`}
                           title="Mesajı Sil"
