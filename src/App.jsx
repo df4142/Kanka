@@ -6,7 +6,6 @@ import {
   set,
   push,
   onValue,
-  onDisconnect,
   remove,
 } from "firebase/database";
 import {
@@ -14,20 +13,18 @@ import {
   LogOut,
   Shield,
   Lock,
-  Ban,
   Share2,
   Check,
   CheckCheck,
-  Clock,
   Trash2,
   X,
-  Bell,
   Search,
   ArrowLeft,
   Menu,
-  Users,
   MessageSquare,
   KeyRound,
+  Plus,
+  FileText,
 } from "lucide-react";
 
 const FIREBASE_CONFIG =
@@ -37,7 +34,6 @@ const FIREBASE_CONFIG =
 
 const STORAGE_PREFIX = "kanka_tg_";
 const DB_ROOT = "kanka";
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 const DARK_THEME = {
@@ -69,14 +65,14 @@ const AVATAR_COLORS = [
 ];
 
 function getAvatarColor(str) {
-  const s = String(str || "k");
+  const s = String(str || "n");
   let sum = 0;
   for (let i = 0; i < s.length; i++) sum += s.charCodeAt(i);
   return AVATAR_COLORS[sum % AVATAR_COLORS.length];
 }
 
 function getInitials(name) {
-  const clean = String(name || "?").trim();
+  const clean = String(name || "N").trim();
   const parts = clean.split(/\s+/);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return clean.slice(0, 2).toUpperCase();
@@ -86,10 +82,6 @@ function normalizeNick(name) {
   return String(name || "")
     .trim()
     .toLocaleLowerCase("tr");
-}
-
-function buildDmThreadKey(uidA, uidB) {
-  return [String(uidA || ""), String(uidB || "")].sort().join("__");
 }
 
 function isReservedFdName(rawName) {
@@ -112,17 +104,6 @@ function hashSecret(secret) {
     Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
     Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
-}
-
-function formatRelativeTime(ts) {
-  if (!ts) return "Az önce";
-  const diffMs = Math.max(0, Date.now() - Number(ts));
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return "Az önce";
-  if (diffMin < 60) return `${diffMin} dk`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours} sa`;
-  return "24s+";
 }
 
 function formatClock(ts) {
@@ -183,8 +164,6 @@ export default function App() {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [adminTab, setAdminTab] = useState("chats");
-  const [showAdminModal, setShowAdminModal] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const [storedSecretAuth, setStoredSecretAuth] = useState(() => {
@@ -204,62 +183,66 @@ export default function App() {
   const [secretExpiredCount, setSecretExpiredCount] = useState(0);
   const [secretInput, setSecretInput] = useState("");
 
-  const [onlineUsers, setOnlineUsers] = useState([]);
-  const [directoryMap, setDirectoryMap] = useState(() => {
+  const [notes, setNotes] = useState(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}notes_v1`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeNoteId, setActiveNoteId] = useState(null);
+  const [noteMessagesMap, setNoteMessagesMap] = useState(() => {
     if (typeof window === "undefined") return {};
     try {
-      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}directory`);
+      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}note_msgs_v1`);
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
     }
   });
+  const [noteExpiredCount, setNoteExpiredCount] = useState(0);
+  const [noteInput, setNoteInput] = useState("");
 
-  const [loginHistoryMap, setLoginHistoryMap] = useState(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}login_history`);
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const [bannedUsers, setBannedUsers] = useState(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const raw = window.localStorage.getItem(`${STORAGE_PREFIX}banned_users`);
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const [allDmMeta, setAllDmMeta] = useState({});
-  const [unreadByPeer, setUnreadByPeer] = useState({});
-  const [lastMsgByPeer, setLastMsgByPeer] = useState({});
-  const [messageAlert, setMessageAlert] = useState(null);
-
-  const [dmPeer, setDmPeer] = useState(null);
-  const [dmMessages, setDmMessages] = useState([]);
-  const [expiredNoticeCount, setExpiredNoticeCount] = useState(0);
-  const [dmInput, setDmInput] = useState("");
+  const [newNoteModalOpen, setNewNoteModalOpen] = useState(false);
+  const [newNoteTitle, setNewNoteTitle] = useState("");
 
   const dbRef = useRef(null);
-  const dmBottomRef = useRef(null);
+  const noteBottomRef = useRef(null);
   const secretBottomRef = useRef(null);
-  const seenMsgKeysRef = useRef(new Set());
-  const initialThreadsLoadedRef = useRef(new Set());
   const purgeInFlightRef = useRef(new Set());
-  const loggedSessionRef = useRef("");
 
   const tg = DARK_THEME;
   const effectiveNick = entered ? activeSessionNick : nickname;
   const isFdAdmin =
     entered && isReservedFdName(effectiveNick) && isFdAuthenticated;
-  const isMyBanned = Boolean(bannedUsers && bannedUsers[myId]);
   const myDisplayNick = isFdAdmin ? "FD" : effectiveNick.trim() || "Kullanıcı";
-  const myNormalizedNick = normalizeNick(myDisplayNick);
+  const ownerKey = isFdAdmin
+    ? "fd"
+    : normalizeNick(activeSessionNick) || myId;
+
+  const activeNote = useMemo(
+    () => notes.find((n) => n.id === activeNoteId) || null,
+    [notes, activeNoteId]
+  );
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase("tr");
+    const list = notes.filter((n) =>
+      q ? (n.title || "").toLocaleLowerCase("tr").includes(q) : true
+    );
+    return list.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+  }, [notes, searchQuery]);
+
+  const activeNoteMessages = useMemo(() => {
+    if (!activeNoteId) return [];
+    const raw = noteMessagesMap[activeNoteId] || [];
+    return raw
+      .filter((m) => !m?.ts || nowTick - Number(m.ts) < ONE_HOUR_MS)
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+      .slice(-150);
+  }, [activeNoteId, noteMessagesMap, nowTick]);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 30000);
@@ -295,26 +278,18 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(
-      `${STORAGE_PREFIX}directory`,
-      JSON.stringify(directoryMap)
+      `${STORAGE_PREFIX}notes_v1`,
+      JSON.stringify(notes)
     );
-  }, [directoryMap]);
+  }, [notes]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(
-      `${STORAGE_PREFIX}login_history`,
-      JSON.stringify(loginHistoryMap)
+      `${STORAGE_PREFIX}note_msgs_v1`,
+      JSON.stringify(noteMessagesMap)
     );
-  }, [loginHistoryMap]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(
-      `${STORAGE_PREFIX}banned_users`,
-      JSON.stringify(bannedUsers)
-    );
-  }, [bannedUsers]);
+  }, [noteMessagesMap]);
 
   useEffect(() => {
     if (!FIREBASE_CONFIG || !FIREBASE_CONFIG.databaseURL) return;
@@ -361,130 +336,28 @@ export default function App() {
       }
     );
 
-    const unsubBans = onValue(ref(dbRef.current, `${DB_ROOT}/banned_users`), (snap) => {
-      setBannedUsers(snap.val() || {});
-    });
-
-    const unsubDirectory = onValue(
-      ref(dbRef.current, `${DB_ROOT}/directory`),
-      (snap) => {
-        const val = snap.val() || {};
-        setDirectoryMap((prev) => ({ ...prev, ...val }));
-      }
-    );
-
-    const unsubHistory = onValue(
-      ref(dbRef.current, `${DB_ROOT}/login_history`),
-      (snap) => {
-        const val = snap.val() || {};
-        setLoginHistoryMap((prev) => ({ ...prev, ...val }));
-      }
-    );
-
     return () => {
       unsubFdAuth();
       unsubSecretAuth();
-      unsubBans();
-      unsubDirectory();
-      unsubHistory();
     };
   }, []);
 
   useEffect(() => {
-    if (!isMyBanned || isFdAdmin) return;
-    if (dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/users/${myId}`));
-    }
-    setDmPeer(null);
-    setSecretUnlocked(false);
-    setActiveSessionNick("");
-    setNickname("");
-    setPasswordInput("");
-    setEntered(false);
-  }, [isMyBanned, isFdAdmin, myId]);
+    if (!entered || !dbRef.current || !ownerKey) return;
 
-  useEffect(() => {
-    if (!entered) {
-      loggedSessionRef.current = "";
-      return;
-    }
-    const cleanNick = isReservedFdName(activeSessionNick)
-      ? "FD"
-      : activeSessionNick.trim();
-    if (!cleanNick) return;
-
-    const normKey = isReservedFdName(cleanNick) ? "fd" : normalizeNick(cleanNick);
-    const loginTs = Date.now();
-    const profileEntry = {
-      id: normKey,
-      ownerUid: myId,
-      name: cleanNick,
-      isAdmin: isFdAdmin,
-      lastOnlineAt: loginTs,
-    };
-
-    setDirectoryMap((prev) => ({
-      ...prev,
-      [normKey]: { ...(prev[normKey] || {}), ...profileEntry },
-    }));
-
-    const sessionMarker = `${normKey}:${myId}:${entered}`;
-    if (loggedSessionRef.current !== sessionMarker) {
-      loggedSessionRef.current = sessionMarker;
-      setLoginHistoryMap((prev) => {
-        const existing = Array.isArray(prev[normKey]?.times)
-          ? prev[normKey].times
-          : [];
-        return {
-          ...prev,
-          [normKey]: {
-            key: normKey,
-            name: cleanNick,
-            isAdmin: isFdAdmin,
-            times: [...existing, loginTs].slice(-100),
-          },
-        };
-      });
-      if (dbRef.current) {
-        push(ref(dbRef.current, `${DB_ROOT}/login_history/${normKey}/times`), loginTs);
-        set(ref(dbRef.current, `${DB_ROOT}/login_history/${normKey}/name`), cleanNick);
-        set(ref(dbRef.current, `${DB_ROOT}/login_history/${normKey}/isAdmin`), isFdAdmin);
+    const notesRef = ref(dbRef.current, `${DB_ROOT}/notes/${ownerKey}`);
+    const unsubNotes = onValue(notesRef, (snap) => {
+      const val = snap.val() || {};
+      const list = Object.entries(val)
+        .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
+        .filter((n) => n && n.title);
+      if (list.length > 0) {
+        setNotes(list);
       }
-    }
+    });
 
-    if (dbRef.current) {
-      const userRef = ref(dbRef.current, `${DB_ROOT}/users/${normKey}`);
-      const dirRef = ref(dbRef.current, `${DB_ROOT}/directory/${normKey}`);
-
-      set(userRef, profileEntry);
-      set(dirRef, profileEntry);
-      onDisconnect(userRef).remove();
-      onDisconnect(dirRef).update({ lastOnlineAt: Date.now() });
-
-      const unsubUsers = onValue(ref(dbRef.current, `${DB_ROOT}/users`), (snap) => {
-        const val = snap.val() || {};
-        const list = Object.values(val).filter((u) => u && u.id);
-        setOnlineUsers(list);
-        setDirectoryMap((prev) => {
-          const next = { ...prev };
-          list.forEach((u) => {
-            const k = isReservedFdName(u.name) ? "fd" : normalizeNick(u.name || u.id);
-            next[k] = {
-              ...(next[k] || {}),
-              id: k,
-              ownerUid: u.ownerUid || u.id,
-              name: isReservedFdName(u.name) ? "FD" : u.name,
-              isAdmin: Boolean(u.isAdmin || isReservedFdName(u.name)),
-              lastOnlineAt: u.lastOnlineAt || next[k]?.lastOnlineAt || Date.now(),
-            };
-          });
-          return next;
-        });
-      });
-
-      return () => unsubUsers();
-    }
-  }, [entered, activeSessionNick, isFdAdmin, myId]);
+    return () => unsubNotes();
+  }, [entered, ownerKey]);
 
   function purgeExpiredMessagesAtPath(dbPath, noticePath, entries, currentNow) {
     if (!dbPath || !Array.isArray(entries) || entries.length === 0) return;
@@ -511,30 +384,6 @@ export default function App() {
       });
     }
   }
-
-  useEffect(() => {
-    if (!entered || !isFdAdmin || !dbRef.current) return;
-    const unsubDms = onValue(ref(dbRef.current, `${DB_ROOT}/dms`), (snap) => {
-      const val = snap.val() || {};
-      const summary = {};
-      Object.entries(val).forEach(([threadKey, msgsObj]) => {
-        if (!msgsObj || typeof msgsObj !== "object") return;
-        const list = Object.entries(msgsObj)
-          .filter(([, v]) => Boolean(v))
-          .map(([k, v]) => ({ fbKey: k, ...v }));
-        if (list.length === 0) return;
-        const sorted = [...list].sort((a, b) => (a.ts || 0) - (b.ts || 0));
-        const last = sorted[sorted.length - 1];
-        summary[threadKey] = {
-          threadKey,
-          count: list.length,
-          lastTs: last?.ts || 0,
-        };
-      });
-      setAllDmMeta(summary);
-    });
-    return () => unsubDms();
-  }, [entered, isFdAdmin]);
 
   useEffect(() => {
     if (!entered || !secretUnlocked) {
@@ -589,307 +438,51 @@ export default function App() {
     }
   }, [secretMessages, secretUnlocked]);
 
-  const onlineMap = useMemo(() => {
-    const map = new Map();
-    onlineUsers.forEach((u) => {
-      if (!u || !u.name) return;
-      const uIsAdmin = Boolean(u.isAdmin || isReservedFdName(u.name));
-      const key = uIsAdmin ? "fd" : normalizeNick(u.name);
-      if (!key) return;
-      const checkUid = u.ownerUid || u.id;
-      if (!uIsAdmin && bannedUsers && bannedUsers[checkUid]) return;
-      map.set(key, {
-        ...u,
-        id: key,
-        name: uIsAdmin ? "FD" : u.name.trim(),
-        isAdmin: uIsAdmin,
-      });
-    });
-    if (entered && !isMyBanned && myDisplayNick && myNormalizedNick) {
-      const selfKey = isFdAdmin ? "fd" : myNormalizedNick;
-      map.set(selfKey, {
-        id: selfKey,
-        ownerUid: myId,
-        name: myDisplayNick,
-        isAdmin: isFdAdmin,
-        lastOnlineAt: directoryMap[selfKey]?.lastOnlineAt || Date.now(),
-      });
-    }
-    return map;
-  }, [
-    onlineUsers,
-    bannedUsers,
-    entered,
-    isMyBanned,
-    myDisplayNick,
-    myNormalizedNick,
-    isFdAdmin,
-    myId,
-    directoryMap,
-  ]);
-
-  const knownPeers = useMemo(() => {
-    const q = searchQuery.trim().toLocaleLowerCase("tr");
-    const merged = new Map();
-
-    Object.values(directoryMap || {}).forEach((entry) => {
-      if (!entry || !entry.name) return;
-      const entryIsAdmin = Boolean(entry.isAdmin || isReservedFdName(entry.name));
-      const key = entryIsAdmin ? "fd" : normalizeNick(entry.name);
-      if (!key) return;
-      if (myNormalizedNick && key === myNormalizedNick) return;
-
-      const checkUid = entry.ownerUid || entry.id;
-      if (!entryIsAdmin && bannedUsers && bannedUsers[checkUid]) return;
-
-      const isOnline = onlineMap.has(key);
-      const liveUser = onlineMap.get(key);
-      const prevRecord = merged.get(key);
-      const candidateTs = Number(
-        (isOnline ? liveUser?.lastOnlineAt : null) ||
-          entry.lastOnlineAt ||
-          0
-      );
-      const nextTs = Math.max(prevRecord?.lastOnlineAt || 0, candidateTs);
-
-      merged.set(key, {
-        id: key,
-        ownerUid: liveUser?.ownerUid || entry.ownerUid || key,
-        name: entryIsAdmin ? "FD" : (liveUser?.name || entry.name).trim(),
-        isAdmin: entryIsAdmin,
-        isOnline: Boolean(prevRecord?.isOnline || isOnline),
-        lastOnlineAt: nextTs,
-      });
-    });
-
-    onlineMap.forEach((u, key) => {
-      if (myNormalizedNick && key === myNormalizedNick) return;
-      const uIsAdmin = Boolean(u.isAdmin || isReservedFdName(u.name));
-      const prevRecord = merged.get(key);
-      const nextTs = Math.max(
-        prevRecord?.lastOnlineAt || 0,
-        Number(u.lastOnlineAt || Date.now())
-      );
-      merged.set(key, {
-        id: key,
-        ownerUid: u.ownerUid || key,
-        name: uIsAdmin ? "FD" : (u.name || "").trim(),
-        isAdmin: uIsAdmin,
-        isOnline: true,
-        lastOnlineAt: nextTs,
-      });
-    });
-
-    return Array.from(merged.values())
-      .filter((u) =>
-        q ? (u.name || "").toLocaleLowerCase("tr").includes(q) : true
-      )
-      .sort((a, b) => {
-        if (a.isAdmin !== b.isAdmin) return a.isAdmin ? -1 : 1;
-        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
-        return Number(b.lastOnlineAt || 0) - Number(a.lastOnlineAt || 0);
-      });
-  }, [directoryMap, onlineMap, bannedUsers, myNormalizedNick, searchQuery]);
-
-  const allLoginRecords = useMemo(() => {
-    const cutoff = nowTick - TWENTY_FOUR_HOURS_MS;
-    const byKey = new Map();
-
-    Object.entries(loginHistoryMap || {}).forEach(([rawKey, rec]) => {
-      if (!rec || typeof rec !== "object") return;
-      const isAdm = Boolean(rec.isAdmin || isReservedFdName(rec.name) || rawKey === "fd");
-      const key = isAdm ? "fd" : normalizeNick(rec.name || rawKey);
-      if (!key) return;
-      const rawTimes = rec.times
-        ? Array.isArray(rec.times)
-          ? rec.times
-          : Object.values(rec.times)
-        : [];
-      const validTimes = rawTimes
-        .map((t) => Number(t))
-        .filter((t) => Number.isFinite(t) && t >= cutoff)
-        .sort((a, b) => b - a);
-
-      const current = byKey.get(key) || {
-        key,
-        name: isAdm ? "FD" : (rec.name || key).trim(),
-        isAdmin: isAdm,
-        times: [],
-      };
-      current.times = Array.from(new Set([...current.times, ...validTimes])).sort(
-        (a, b) => b - a
-      );
-      byKey.set(key, current);
-    });
-
-    Object.values(directoryMap || {}).forEach((entry) => {
-      if (!entry || !entry.name) return;
-      const isAdm = Boolean(entry.isAdmin || isReservedFdName(entry.name));
-      const key = isAdm ? "fd" : normalizeNick(entry.name);
-      if (!key) return;
-      const ts = Number(entry.lastOnlineAt || 0);
-      if (!byKey.has(key)) {
-        byKey.set(key, {
-          key,
-          name: isAdm ? "FD" : entry.name.trim(),
-          isAdmin: isAdm,
-          times: ts >= cutoff ? [ts] : [],
-        });
-      } else if (ts >= cutoff) {
-        const cur = byKey.get(key);
-        cur.times = Array.from(new Set([ts, ...cur.times])).sort((a, b) => b - a);
-      }
-    });
-
-    return Array.from(byKey.values())
-      .filter((r) => r.times.length > 0 || onlineMap.has(r.key))
-      .sort((a, b) => Number(b.times[0] || 0) - Number(a.times[0] || 0));
-  }, [loginHistoryMap, directoryMap, onlineMap, nowTick]);
-
-  const userNameById = useMemo(() => {
-    const map = {};
-    Object.values(directoryMap || {}).forEach((e) => {
-      if (e && e.id) map[e.id] = e.name || e.id;
-    });
-    onlineMap.forEach((u, id) => {
-      map[id] = u.name || id;
-    });
-    return map;
-  }, [directoryMap, onlineMap]);
-
   useEffect(() => {
-    if (!entered || !dbRef.current || knownPeers.length === 0) return;
-
-    const unsubs = knownPeers.map((peer) => {
-      const threadKey = buildDmThreadKey(myId, peer.id);
-      const threadRef = ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`);
-
-      return onValue(threadRef, (snap) => {
-        const val = snap.val() || {};
-        const entries = Object.entries(val)
-          .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
-          .sort((a, b) => (a.ts || 0) - (b.ts || 0));
-
-        purgeExpiredMessagesAtPath(
-          `${DB_ROOT}/dms/${threadKey}`,
-          `${DB_ROOT}/expired_notices/${threadKey}`,
-          entries,
-          Date.now()
-        );
-
-        const validEntries = entries.filter((m) => {
-          const notExpired = !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS;
-          const hiddenForMe = Boolean(m?.deletedFor && m.deletedFor[myId]);
-          return notExpired && !hiddenForMe;
-        });
-
-        if (validEntries.length > 0) {
-          const last = validEntries[validEntries.length - 1];
-          setLastMsgByPeer((prev) => ({ ...prev, [peer.id]: last }));
-        } else {
-          setLastMsgByPeer((prev) => {
-            const next = { ...prev };
-            delete next[peer.id];
-            return next;
-          });
-        }
-
-        if (!initialThreadsLoadedRef.current.has(threadKey)) {
-          initialThreadsLoadedRef.current.add(threadKey);
-          validEntries.forEach((m) => {
-            const k = m.fbKey || m.id;
-            if (k) seenMsgKeysRef.current.add(k);
-          });
-          return;
-        }
-
-        validEntries.forEach((m) => {
-          const k = m.fbKey || m.id;
-          if (!k || seenMsgKeysRef.current.has(k)) return;
-          seenMsgKeysRef.current.add(k);
-
-          const isFromPeer = m.senderId && m.senderId !== myId;
-          const isOpen = dmPeer && dmPeer.id === peer.id;
-
-          if (isFromPeer && !isOpen) {
-            setUnreadByPeer((prev) => ({
-              ...prev,
-              [peer.id]: (prev[peer.id] || 0) + 1,
-            }));
-            setMessageAlert({ peer, text: m.text || "Yeni mesaj" });
-          }
-        });
-      });
-    });
-
-    return () => unsubs.forEach((fn) => fn && fn());
-  }, [entered, knownPeers, myId, dmPeer]);
-
-  useEffect(() => {
-    if (!entered || !dmPeer || !dmPeer.id) {
-      setDmMessages([]);
-      setExpiredNoticeCount(0);
+    if (!entered || !activeNoteId || !dbRef.current || !ownerKey) {
+      setNoteExpiredCount(0);
       return;
     }
-    if (!dbRef.current) return;
 
-    const threadKey = buildDmThreadKey(myId, dmPeer.id);
-    const threadRef = ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`);
-    const expiredRef = ref(
-      dbRef.current,
-      `${DB_ROOT}/expired_notices/${threadKey}`
-    );
+    const msgsPath = `${DB_ROOT}/note_messages/${ownerKey}/${activeNoteId}`;
+    const noticePath = `${DB_ROOT}/note_expired_notices/${ownerKey}/${activeNoteId}`;
 
-    const unsubMsgs = onValue(threadRef, (snap) => {
+    const unsubMsgs = onValue(ref(dbRef.current, msgsPath), (snap) => {
       const val = snap.val() || {};
       const entries = Object.entries(val)
         .map(([fbKey, item]) => ({ id: item?.id || fbKey, fbKey, ...item }))
         .sort((a, b) => (a.ts || 0) - (b.ts || 0));
 
-      purgeExpiredMessagesAtPath(
-        `${DB_ROOT}/dms/${threadKey}`,
-        `${DB_ROOT}/expired_notices/${threadKey}`,
-        entries,
-        Date.now()
+      purgeExpiredMessagesAtPath(msgsPath, noticePath, entries, Date.now());
+
+      const active = entries.filter(
+        (m) => !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS
       );
-      const active = entries.filter((m) => {
-        const notExpired = !m?.ts || Date.now() - Number(m.ts) < ONE_HOUR_MS;
-        const hiddenForMe = Boolean(m?.deletedFor && m.deletedFor[myId]);
-        return notExpired && !hiddenForMe;
-      });
-      setDmMessages(active.slice(-150));
+      setNoteMessagesMap((prev) => ({ ...prev, [activeNoteId]: active }));
     });
 
-    const unsubExpired = onValue(expiredRef, (snap) => {
+    const unsubNotices = onValue(ref(dbRef.current, noticePath), (snap) => {
       const val = snap.val() || {};
       const total = Object.values(val).reduce(
         (acc, item) => acc + (Number(item?.count) || 1),
         0
       );
-      setExpiredNoticeCount(total);
+      setNoteExpiredCount(total);
     });
 
     return () => {
       unsubMsgs();
-      unsubExpired();
+      unsubNotices();
     };
-  }, [entered, dmPeer, myId, nowTick]);
+  }, [entered, activeNoteId, ownerKey, nowTick]);
 
   useEffect(() => {
-    if (dmPeer && dmBottomRef.current) {
-      dmBottomRef.current.scrollIntoView({ behavior: "smooth" });
+    if (activeNoteId && noteBottomRef.current) {
+      noteBottomRef.current.scrollIntoView({ behavior: "smooth" });
     }
-  }, [dmMessages, dmPeer]);
+  }, [activeNoteMessages, activeNoteId]);
 
   function resetToCleanLogin() {
-    const normKey = isFdAdmin ? "fd" : myNormalizedNick;
-    if (dbRef.current && normKey) {
-      remove(ref(dbRef.current, `${DB_ROOT}/users/${normKey}`));
-      set(
-        ref(dbRef.current, `${DB_ROOT}/directory/${normKey}/lastOnlineAt`),
-        Date.now()
-      );
-    }
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(`${STORAGE_PREFIX}nickname`);
       window.localStorage.setItem(`${STORAGE_PREFIX}entered`, "0");
@@ -902,9 +495,10 @@ export default function App() {
     setSecretModalOpen(false);
     setSecretPassInput("");
     setSecretPassConfirm("");
-    setDmPeer(null);
+    setNewNoteModalOpen(false);
+    setNewNoteTitle("");
+    setActiveNoteId(null);
     setSecretUnlocked(false);
-    setMessageAlert(null);
     setDrawerOpen(false);
     setEntered(false);
   }
@@ -915,10 +509,6 @@ export default function App() {
     const pass = passwordInput.trim();
 
     if (!cleanNick || pass.length < 4) {
-      resetToCleanLogin();
-      return;
-    }
-    if (isMyBanned && !isReservedFdName(cleanNick)) {
       resetToCleanLogin();
       return;
     }
@@ -990,8 +580,8 @@ export default function App() {
         ? window.location.origin
         : "";
     const text = shareUrl
-      ? `Not Defterim'e gel, sohbet edelim: ${shareUrl}`
-      : "Not Defterim'e gel, sohbet edelim.";
+      ? `Not Defterim: ${shareUrl}`
+      : "Not Defterim";
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
@@ -1000,18 +590,157 @@ export default function App() {
     setTimeout(() => setCopiedInvite(false), 2000);
   }
 
-  function openDm(peer) {
-    if (!peer) return;
+  function handleCreateNote(e) {
+    if (e) e.preventDefault();
+    const title = newNoteTitle.trim();
+    if (!title) return;
+    const now = Date.now();
+    const note = {
+      id: "note_" + now + "_" + Math.random().toString(36).slice(2, 6),
+      title,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setNotes((prev) => [note, ...prev]);
+    if (dbRef.current && ownerKey) {
+      set(ref(dbRef.current, `${DB_ROOT}/notes/${ownerKey}/${note.id}`), note);
+    }
+    setNewNoteTitle("");
+    setNewNoteModalOpen(false);
     setSecretUnlocked(false);
-    setUnreadByPeer((prev) => {
+    setActiveNoteId(note.id);
+    setToast("Not oluşturuldu.");
+  }
+
+  function handleDeleteNote(noteId) {
+    if (!noteId) return;
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setNoteMessagesMap((prev) => {
       const next = { ...prev };
-      delete next[peer.id];
+      delete next[noteId];
       return next;
     });
-    if (messageAlert && messageAlert.peer && messageAlert.peer.id === peer.id) {
-      setMessageAlert(null);
+    if (activeNoteId === noteId) {
+      setActiveNoteId(null);
     }
-    setDmPeer(peer);
+    if (dbRef.current && ownerKey) {
+      remove(ref(dbRef.current, `${DB_ROOT}/notes/${ownerKey}/${noteId}`));
+      remove(ref(dbRef.current, `${DB_ROOT}/note_messages/${ownerKey}/${noteId}`));
+      remove(
+        ref(dbRef.current, `${DB_ROOT}/note_expired_notices/${ownerKey}/${noteId}`)
+      );
+    }
+    setToast("Not silindi.");
+  }
+
+  function handleCloseNote() {
+    if (activeNoteId && autoClearOnClose) {
+      setNoteMessagesMap((prev) => {
+        const next = { ...prev };
+        delete next[activeNoteId];
+        return next;
+      });
+      if (dbRef.current && ownerKey) {
+        remove(
+          ref(dbRef.current, `${DB_ROOT}/note_messages/${ownerKey}/${activeNoteId}`)
+        );
+        remove(
+          ref(
+            dbRef.current,
+            `${DB_ROOT}/note_expired_notices/${ownerKey}/${activeNoteId}`
+          )
+        );
+      }
+      setToast("Not kapatılırken temizlendi.");
+    }
+    setActiveNoteId(null);
+  }
+
+  function handleSendNoteMsg(e) {
+    e.preventDefault();
+    if (!activeNoteId || !noteInput.trim()) return;
+    const clean = noteInput.trim();
+    setNoteInput("");
+    const now = Date.now();
+    const msg = {
+      id: "nm_" + now + "_" + Math.random().toString(36).slice(2, 5),
+      senderId: myId,
+      senderName: myDisplayNick,
+      text: clean,
+      ts: now,
+    };
+
+    setNoteMessagesMap((prev) => ({
+      ...prev,
+      [activeNoteId]: [...(prev[activeNoteId] || []).slice(-149), msg],
+    }));
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === activeNoteId
+          ? { ...n, updatedAt: now, lastPreview: clean }
+          : n
+      )
+    );
+
+    if (dbRef.current && ownerKey) {
+      push(
+        ref(dbRef.current, `${DB_ROOT}/note_messages/${ownerKey}/${activeNoteId}`),
+        msg
+      );
+      set(
+        ref(dbRef.current, `${DB_ROOT}/notes/${ownerKey}/${activeNoteId}/updatedAt`),
+        now
+      );
+      set(
+        ref(
+          dbRef.current,
+          `${DB_ROOT}/notes/${ownerKey}/${activeNoteId}/lastPreview`
+        ),
+        clean
+      );
+    }
+  }
+
+  function handleDeleteNoteMsg(msg) {
+    if (!activeNoteId || !msg) return;
+    const key = msg.fbKey || msg.id;
+    setNoteMessagesMap((prev) => ({
+      ...prev,
+      [activeNoteId]: (prev[activeNoteId] || []).filter(
+        (item) => (item.fbKey || item.id) !== key
+      ),
+    }));
+    if (dbRef.current && ownerKey && msg.fbKey) {
+      remove(
+        ref(
+          dbRef.current,
+          `${DB_ROOT}/note_messages/${ownerKey}/${activeNoteId}/${msg.fbKey}`
+        )
+      );
+    }
+    setToast("Mesaj silindi.");
+  }
+
+  function handleClearActiveNoteMsgs() {
+    if (!activeNoteId) return;
+    setNoteMessagesMap((prev) => {
+      const next = { ...prev };
+      delete next[activeNoteId];
+      return next;
+    });
+    if (dbRef.current && ownerKey) {
+      remove(
+        ref(dbRef.current, `${DB_ROOT}/note_messages/${ownerKey}/${activeNoteId}`)
+      );
+      remove(
+        ref(
+          dbRef.current,
+          `${DB_ROOT}/note_expired_notices/${ownerKey}/${activeNoteId}`
+        )
+      );
+    }
+    setNoteExpiredCount(0);
+    setToast("Temizlendi.");
   }
 
   function handleOpenSecretMenu() {
@@ -1019,7 +748,7 @@ export default function App() {
     setSecretPassInput("");
     setSecretPassConfirm("");
     if (secretUnlocked) {
-      setDmPeer(null);
+      setActiveNoteId(null);
       return;
     }
     setSecretModalOpen(true);
@@ -1054,7 +783,7 @@ export default function App() {
       if (dbRef.current) {
         set(ref(dbRef.current, `${DB_ROOT}/secret_room_config`), rec);
       }
-      setDmPeer(null);
+      setActiveNoteId(null);
       setSecretUnlocked(true);
       setSecretModalOpen(false);
       setSecretPassInput("");
@@ -1068,7 +797,7 @@ export default function App() {
       return;
     }
 
-    setDmPeer(null);
+    setActiveNoteId(null);
     setSecretUnlocked(true);
     setSecretModalOpen(false);
     setSecretPassInput("");
@@ -1130,137 +859,7 @@ export default function App() {
     setToast("Temizlendi.");
   }
 
-  function handleDeleteSingleMessage(msg) {
-    if (!dmPeer || !dmPeer.id || !msg) return;
-    const threadKey = buildDmThreadKey(myId, dmPeer.id);
-    const key = msg.fbKey || msg.id;
-    const isUnderOneHour = !msg.ts || Date.now() - Number(msg.ts) < ONE_HOUR_MS;
-    if (key && dbRef.current) {
-      if (isUnderOneHour) {
-        set(
-          ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}/deletedFor/${myId}`),
-          true
-        );
-      } else {
-        remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}/${key}`));
-      }
-    }
-    setDmMessages((prev) =>
-      prev.filter((item) => (item.fbKey || item.id) !== key)
-    );
-    setToast("Mesaj silindi.");
-  }
-
-  function deleteThreadByKey(threadKey, label = "Sohbet") {
-    if (!threadKey) return;
-    if (dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`));
-      remove(ref(dbRef.current, `${DB_ROOT}/expired_notices/${threadKey}`));
-    }
-    if (dmPeer && buildDmThreadKey(myId, dmPeer.id) === threadKey) {
-      setDmMessages([]);
-      setExpiredNoticeCount(0);
-    }
-    setToast(`${label} temizlendi.`);
-  }
-
-  function handleClearAllThreads() {
-    if (!isFdAdmin) return;
-    if (dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/dms`));
-      remove(ref(dbRef.current, `${DB_ROOT}/expired_notices`));
-    }
-    setAllDmMeta({});
-    setDmMessages([]);
-    setExpiredNoticeCount(0);
-    setToast("Tüm sohbetler silindi.");
-  }
-
-  function handleCloseDm() {
-    if (dmPeer && autoClearOnClose) {
-      const threadKey = buildDmThreadKey(myId, dmPeer.id);
-      if (dbRef.current) {
-        remove(ref(dbRef.current, `${DB_ROOT}/dms/${threadKey}`));
-        remove(ref(dbRef.current, `${DB_ROOT}/expired_notices/${threadKey}`));
-      }
-      setDmMessages([]);
-      setExpiredNoticeCount(0);
-      setToast("Sohbet kapatılırken silindi.");
-    }
-    setDmPeer(null);
-  }
-
-  function handleSendDm(e) {
-    e.preventDefault();
-    if (!dmPeer || !dmPeer.id || !dmInput.trim()) return;
-    const clean = dmInput.trim();
-    setDmInput("");
-    const msg = {
-      id: "m_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
-      senderId: myId,
-      senderName: myDisplayNick,
-      recipientId: dmPeer.id,
-      text: clean,
-      ts: Date.now(),
-    };
-    setLastMsgByPeer((prev) => ({ ...prev, [dmPeer.id]: msg }));
-    if (dbRef.current) {
-      push(
-        ref(dbRef.current, `${DB_ROOT}/dms/${buildDmThreadKey(myId, dmPeer.id)}`),
-        msg
-      );
-    } else {
-      setDmMessages((prev) => [...prev.slice(-149), msg]);
-    }
-  }
-
-  function handleBanUser(target) {
-    if (!isFdAdmin || !target || !target.id) return;
-    const targetUid = target.ownerUid || target.id;
-    if (targetUid === myId || target.isAdmin) return;
-    const rec = {
-      id: targetUid,
-      name: target.name || "Kullanıcı",
-      bannedAt: Date.now(),
-    };
-    setBannedUsers((prev) => ({ ...prev, [targetUid]: rec }));
-    if (dbRef.current) {
-      set(ref(dbRef.current, `${DB_ROOT}/banned_users/${targetUid}`), rec);
-      remove(ref(dbRef.current, `${DB_ROOT}/users/${target.id}`));
-    }
-    setToast(`${rec.name} engellendi.`);
-  }
-
-  function handleUnbanUser(uid) {
-    if (!isFdAdmin || !uid) return;
-    setBannedUsers((prev) => {
-      const next = { ...prev };
-      delete next[uid];
-      return next;
-    });
-    if (dbRef.current) {
-      remove(ref(dbRef.current, `${DB_ROOT}/banned_users/${uid}`));
-    }
-    setToast("Engel kaldırıldı.");
-  }
-
-  function formatThreadLabel(threadKey) {
-    const parts = String(threadKey || "").split("__");
-    if (parts.length !== 2) return threadKey;
-    const a = userNameById[parts[0]] || parts[0];
-    const b = userNameById[parts[1]] || parts[1];
-    return `${a} ↔ ${b}`;
-  }
-
-  const totalOnline = onlineMap.size;
-  const hasRightPaneActive = Boolean(dmPeer || secretUnlocked);
-  const dmMetaList = useMemo(
-    () =>
-      Object.values(allDmMeta || {}).sort(
-        (a, b) => Number(b.lastTs || 0) - Number(a.lastTs || 0)
-      ),
-    [allDmMeta]
-  );
+  const hasRightPaneActive = Boolean(activeNote || secretUnlocked);
 
   if (!entered) {
     return (
@@ -1343,33 +942,6 @@ export default function App() {
         </div>
       )}
 
-      {messageAlert && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-md bg-[#2481cc] text-white rounded-2xl px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => openDm(messageAlert.peer)}
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-          >
-            <Bell className="w-4 h-4 shrink-0 text-amber-200" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold truncate">
-                {messageAlert.peer.name}
-              </div>
-              <div className="text-[11px] text-white/90 truncate">
-                {messageAlert.text}
-              </div>
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMessageAlert(null)}
-            className="text-white/80 hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <aside
           className={`${
@@ -1379,34 +951,38 @@ export default function App() {
           <header
             className={`h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 ${tg.header}`}
           >
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="p-1.5 rounded-full hover:bg-white/10 transition"
+                className="p-1.5 rounded-full hover:bg-white/10 transition shrink-0"
                 title="Menü"
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <span className="font-bold text-base tracking-tight">Not Defterim</span>
+              <span className="font-bold text-base tracking-tight truncate">
+                Notlarım
+              </span>
               {isFdAdmin && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">
+                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black shrink-0">
                   FD
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-0.5">
-              {isFdAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setShowAdminModal(true)}
-                  className="p-1.5 rounded-full hover:bg-white/10 transition"
-                  title="FD Yönetim"
-                >
-                  <Shield className="w-4 h-4 text-amber-300" />
-                </button>
-              )}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewNoteTitle("");
+                  setNewNoteModalOpen(true);
+                }}
+                className="px-2.5 py-1 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] text-white text-xs font-semibold inline-flex items-center gap-1 transition"
+                title="Yeni Not Oluştur"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Yeni Not Oluştur</span>
+              </button>
               <button
                 type="button"
                 onClick={handleCopyInvite}
@@ -1431,7 +1007,7 @@ export default function App() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Ara..."
+                placeholder="Notlarda ara..."
                 className="w-full bg-transparent text-xs outline-none"
               />
               {searchQuery && (
@@ -1443,96 +1019,87 @@ export default function App() {
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto">
-            {knownPeers.length === 0 ? (
+            {filteredNotes.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full px-6 text-center space-y-3">
                 <div className="w-14 h-14 rounded-full flex items-center justify-center bg-[#202b36]">
-                  <Users className={`w-7 h-7 ${tg.accentText}`} />
+                  <FileText className={`w-7 h-7 ${tg.accentText}`} />
                 </div>
                 <button
                   type="button"
-                  onClick={handleCopyInvite}
+                  onClick={() => {
+                    setNewNoteTitle("");
+                    setNewNoteModalOpen(true);
+                  }}
                   className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 shadow ${tg.accent}`}
                 >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>{copiedInvite ? "Kopyalandı" : "Bağlantıyı Kopyala"}</span>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Yeni Not Oluştur</span>
                 </button>
               </div>
             ) : (
-              knownPeers.map((peer) => {
-                const unread = unreadByPeer[peer.id] || 0;
-                const lastMsg = lastMsgByPeer[peer.id];
-                const isSelected = dmPeer && dmPeer.id === peer.id;
-                const presenceLabel = peer.isOnline
-                  ? `çevrimiçi • ${formatClock(peer.lastOnlineAt)}`
-                  : `son çevrimiçi: ${formatClock(peer.lastOnlineAt)}`;
+              filteredNotes.map((note) => {
+                const isSelected = activeNoteId === note.id;
+                const msgs = noteMessagesMap[note.id] || [];
+                const lastMsg = msgs[msgs.length - 1];
+                const preview =
+                  lastMsg?.text || note.lastPreview || "Henüz mesaj yok";
 
                 return (
-                  <button
-                    key={peer.id}
-                    type="button"
-                    onClick={() => openDm(peer)}
-                    className={`w-full px-3 py-2.5 flex items-center gap-2.5 text-left transition border-b ${tg.divider} ${
+                  <div
+                    key={note.id}
+                    className={`w-full px-3 py-2.5 flex items-center gap-2.5 transition border-b ${tg.divider} ${
                       isSelected ? tg.activeRow : tg.hover
                     }`}
                   >
-                    <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSecretUnlocked(false);
+                        setActiveNoteId(note.id);
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                    >
                       <div
                         className={`w-11 h-11 rounded-full ${getAvatarColor(
-                          peer.name
-                        )} flex items-center justify-center text-white font-bold text-xs shadow-sm`}
+                          note.title
+                        )} flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0`}
                       >
-                        {getInitials(peer.name)}
+                        {getInitials(note.title)}
                       </div>
-                      <span
-                        className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#17212b] ${
-                          peer.isOnline ? "bg-emerald-500" : "bg-slate-400"
-                        }`}
-                      />
-                    </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-sm truncate">
-                            {peer.name}
+                            {note.title}
                           </span>
-                          {peer.isAdmin && (
-                            <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
-                              FD
-                            </span>
-                          )}
+                          <span
+                            className={`text-[11px] shrink-0 ${
+                              isSelected ? "text-white/80" : tg.muted
+                            }`}
+                          >
+                            {formatClock(lastMsg?.ts || note.updatedAt)}
+                          </span>
                         </div>
-                        <span
-                          className={`text-[11px] shrink-0 ${
-                            isSelected ? "text-white/80" : tg.muted
-                          }`}
-                        >
-                          {lastMsg
-                            ? formatClock(lastMsg.ts)
-                            : formatClock(peer.lastOnlineAt)}
-                        </span>
-                      </div>
 
-                      <div className="flex items-center justify-between gap-2 mt-0.5">
                         <p
-                          className={`text-xs truncate ${
+                          className={`text-xs truncate mt-0.5 ${
                             isSelected ? "text-white/80" : tg.muted
                           }`}
                         >
-                          {lastMsg
-                            ? `${lastMsg.senderId === myId ? "Sen: " : ""}${
-                                lastMsg.text
-                              }`
-                            : presenceLabel}
+                          {preview}
                         </p>
-                        {unread > 0 && (
-                          <span className="min-w-[18px] h-4 px-1 rounded-full bg-[#2481cc] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                            {unread}
-                          </span>
-                        )}
                       </div>
-                    </div>
-                  </button>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteNote(note.id)}
+                      className="p-1.5 rounded-full hover:bg-white/10 text-[#9fb1c4] hover:text-rose-400 shrink-0 transition"
+                      title="Notu Sil"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -1678,7 +1245,7 @@ export default function App() {
                 </button>
               </form>
             </>
-          ) : dmPeer ? (
+          ) : activeNote ? (
             <>
               <header
                 className={`h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 ${tg.header} shadow-sm`}
@@ -1686,7 +1253,7 @@ export default function App() {
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    onClick={handleCloseDm}
+                    onClick={handleCloseNote}
                     className="p-1.5 rounded-full hover:bg-white/10 transition md:hidden"
                     title="Geri"
                   >
@@ -1694,45 +1261,25 @@ export default function App() {
                   </button>
                   <div
                     className={`w-8 h-8 rounded-full ${getAvatarColor(
-                      dmPeer.name
+                      activeNote.title
                     )} flex items-center justify-center text-white font-bold text-xs shrink-0`}
                   >
-                    {getInitials(dmPeer.name)}
+                    {getInitials(activeNote.title)}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-bold text-sm truncate leading-tight flex items-center gap-1.5">
-                      <span>{dmPeer.name}</span>
-                      {dmPeer.isAdmin && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
-                          FD
-                        </span>
-                      )}
+                    <div className="font-bold text-sm truncate leading-tight">
+                      {activeNote.title}
                     </div>
                     <div className="text-[10px] text-white/75 truncate leading-tight">
-                      {dmPeer.isOnline
-                        ? `çevrimiçi (${formatClock(dmPeer.lastOnlineAt)})`
-                        : `son çevrimiçi: ${formatClock(dmPeer.lastOnlineAt)}`}
-                      {autoClearOnClose ? " • kapatınca sil" : ""}
+                      {autoClearOnClose ? "kapatınca sil" : "not defteri"}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
-                  {isFdAdmin && !dmPeer.isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => handleBanUser(dmPeer)}
-                      className="p-1.5 rounded-full hover:bg-white/10 transition text-rose-300"
-                      title="Engelle"
-                    >
-                      <Ban className="w-4 h-4" />
-                    </button>
-                  )}
                   <button
                     type="button"
-                    onClick={() =>
-                      deleteThreadByKey(buildDmThreadKey(myId, dmPeer.id), dmPeer.name)
-                    }
+                    onClick={handleClearActiveNoteMsgs}
                     className="p-1.5 rounded-full hover:bg-white/10 transition"
                     title="Tümünü Sil"
                   >
@@ -1740,7 +1287,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleCloseDm}
+                    onClick={handleCloseNote}
                     className="p-1.5 rounded-full hover:bg-white/10 transition hidden md:block"
                     title="Kapat"
                   >
@@ -1750,22 +1297,22 @@ export default function App() {
               </header>
 
               <div className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-2.5 space-y-2">
-                {expiredNoticeCount > 0 && (
+                {noteExpiredCount > 0 && (
                   <div className="flex justify-center">
                     <div className="px-3 py-1 rounded-xl text-[11px] italic bg-[#182533] text-[#9fb1c4]">
-                      {expiredNoticeCount} mesaj zaman aşımı nedeniyle silindi
+                      {noteExpiredCount} mesaj zaman aşımı nedeniyle silindi
                     </div>
                   </div>
                 )}
 
-                {dmMessages.length === 0 ? (
+                {activeNoteMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <div className="px-3.5 py-1.5 rounded-2xl text-xs shadow-sm bg-[#182533] text-[#7f91a4]">
                       Mesaj yok
                     </div>
                   </div>
                 ) : (
-                  dmMessages.map((m) => {
+                  activeNoteMessages.map((m) => {
                     const mine = m.senderId === myId;
                     return (
                       <div
@@ -1776,7 +1323,7 @@ export default function App() {
                       >
                         <button
                           type="button"
-                          onClick={() => handleDeleteSingleMessage(m)}
+                          onClick={() => handleDeleteNoteMsg(m)}
                           className={`p-1 rounded-full transition opacity-70 hover:opacity-100 ${
                             mine ? "order-1" : "order-2"
                           } hover:bg-white/10 text-[#9fb1c4]`}
@@ -1810,23 +1357,23 @@ export default function App() {
                     );
                   })
                 )}
-                <div ref={dmBottomRef} />
+                <div ref={noteBottomRef} />
               </div>
 
               <form
-                onSubmit={handleSendDm}
+                onSubmit={handleSendNoteMsg}
                 className={`p-2 sm:px-3.5 flex items-center gap-2 shrink-0 border-t ${tg.divider} ${tg.panel}`}
               >
                 <input
                   type="text"
-                  value={dmInput}
-                  onChange={(e) => setDmInput(e.target.value)}
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
                   placeholder="Mesaj yaz..."
                   className={`flex-1 px-3.5 py-2 rounded-full text-sm outline-none ${tg.input}`}
                 />
                 <button
                   type="submit"
-                  disabled={!dmInput.trim()}
+                  disabled={!noteInput.trim()}
                   className="w-9 h-9 rounded-full bg-[#2481cc] hover:bg-[#1e70b3] disabled:opacity-40 text-white flex items-center justify-center shrink-0 transition shadow"
                 >
                   <Send className="w-4 h-4 -ml-0.5" />
@@ -1871,7 +1418,7 @@ export default function App() {
                     </span>
                   )}
                 </div>
-                <div className="text-xs text-white/75">{totalOnline} aktif</div>
+                <div className="text-xs text-white/75">{notes.length} not</div>
               </div>
             </div>
 
@@ -1900,20 +1447,6 @@ export default function App() {
                 />
               </label>
 
-              {isFdAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    setShowAdminModal(true);
-                  }}
-                  className={`w-full px-4 py-2.5 flex items-center gap-3 font-medium text-left ${tg.hover}`}
-                >
-                  <Shield className="w-4 h-4 text-amber-400" />
-                  <span>FD Yönetim</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => {
@@ -1937,6 +1470,49 @@ export default function App() {
                 <span>Çıkış</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {newNoteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-sm ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden`}
+          >
+            <div
+              className={`px-4 py-3 ${tg.header} flex items-center justify-between`}
+            >
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <Plus className="w-4 h-4" />
+                <span>Yeni Not Oluştur</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewNoteModalOpen(false)}
+                className="p-1 rounded-full hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateNote} className="p-4 space-y-3">
+              <input
+                type="text"
+                autoFocus
+                maxLength={60}
+                value={newNoteTitle}
+                onChange={(e) => setNewNoteTitle(e.target.value)}
+                placeholder="Not başlığı"
+                className={`w-full px-3.5 py-2 rounded-lg text-sm outline-none ${tg.input}`}
+              />
+              <button
+                type="submit"
+                disabled={!newNoteTitle.trim()}
+                className={`w-full py-2.5 rounded-lg text-sm font-semibold disabled:opacity-40 shadow ${tg.accent}`}
+              >
+                Oluştur
+              </button>
+            </form>
           </div>
         </div>
       )}
@@ -1995,192 +1571,6 @@ export default function App() {
                 Onayla
               </button>
             </form>
-          </div>
-        </div>
-      )}
-
-      {isFdAdmin && showAdminModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div
-            className={`w-full max-w-md ${tg.panel} rounded-2xl border ${tg.divider} shadow-2xl overflow-hidden flex flex-col max-h-[85dvh]`}
-          >
-            <div
-              className={`px-4 py-3 ${tg.header} flex items-center justify-between`}
-            >
-              <div className="flex items-center gap-2 font-bold text-sm">
-                <Shield className="w-4 h-4 text-amber-300" />
-                <span>FD Yönetim</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAdminModal(false)}
-                className="p-1 rounded-full hover:bg-white/10"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div
-              className={`grid grid-cols-3 text-xs font-semibold border-b ${tg.divider}`}
-            >
-              <button
-                type="button"
-                onClick={() => setAdminTab("chats")}
-                className={`py-2.5 border-b-2 transition ${
-                  adminTab === "chats"
-                    ? "border-[#2481cc] text-[#2481cc]"
-                    : `border-transparent ${tg.muted}`
-                }`}
-              >
-                Sohbetler ({dmMetaList.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdminTab("logins")}
-                className={`py-2.5 border-b-2 transition ${
-                  adminTab === "logins"
-                    ? "border-[#2481cc] text-[#2481cc]"
-                    : `border-transparent ${tg.muted}`
-                }`}
-              >
-                Son 24s ({allLoginRecords.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdminTab("bans")}
-                className={`py-2.5 border-b-2 transition ${
-                  adminTab === "bans"
-                    ? "border-[#2481cc] text-[#2481cc]"
-                    : `border-transparent ${tg.muted}`
-                }`}
-              >
-                Engelli ({Object.keys(bannedUsers).length})
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {adminTab === "chats" && (
-                <>
-                  {dmMetaList.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleClearAllThreads}
-                      className="w-full py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold mb-2"
-                    >
-                      Tümünü Temizle
-                    </button>
-                  )}
-                  {dmMetaList.length === 0 ? (
-                    <p className={`text-xs text-center py-8 ${tg.muted}`}>
-                      Kayıt yok
-                    </p>
-                  ) : (
-                    dmMetaList.map((item) => (
-                      <div
-                        key={item.threadKey}
-                        className="p-3 rounded-xl flex items-center justify-between gap-2 text-xs bg-[#202b36]"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold truncate">
-                            {formatThreadLabel(item.threadKey)}
-                          </div>
-                          <div className={`text-[11px] ${tg.muted}`}>
-                            {item.count} • {formatRelativeTime(item.lastTs)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            deleteThreadByKey(
-                              item.threadKey,
-                              formatThreadLabel(item.threadKey)
-                            )
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold shrink-0"
-                        >
-                          Sil
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </>
-              )}
-
-              {adminTab === "logins" &&
-                (allLoginRecords.length === 0 ? (
-                  <p className={`text-xs text-center py-8 ${tg.muted}`}>
-                    Kayıt yok
-                  </p>
-                ) : (
-                  allLoginRecords.map((entry) => {
-                    const online = onlineMap.has(entry.key);
-                    const banned = Boolean(bannedUsers && bannedUsers[entry.key]);
-                    const latestTs = entry.times[0] || 0;
-                    return (
-                      <div
-                        key={entry.key}
-                        className="p-3 rounded-xl flex items-start justify-between gap-2 text-xs bg-[#202b36]"
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span
-                            className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
-                              online ? "bg-emerald-500" : "bg-slate-400"
-                            }`}
-                          />
-                          <div className="min-w-0 space-y-1">
-                            <div className="font-bold truncate">{entry.name}</div>
-                            <div
-                              className={`text-[11px] flex items-center gap-1 ${tg.muted}`}
-                            >
-                              <Clock className="w-3 h-3 shrink-0" />
-                              <span>
-                                Girişler:{" "}
-                                {entry.times.length > 0
-                                  ? entry.times.map((t) => formatClock(t)).join(", ")
-                                  : formatClock(latestTs)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                        {!entry.isAdmin && !banned && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleBanUser({ id: entry.key, name: entry.name })
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0"
-                          >
-                            Engelle
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })
-                ))}
-
-              {adminTab === "bans" &&
-                (Object.keys(bannedUsers).length === 0 ? (
-                  <p className={`text-xs text-center py-8 ${tg.muted}`}>
-                    Kayıt yok
-                  </p>
-                ) : (
-                  Object.values(bannedUsers).map((b) => (
-                    <div
-                      key={b.id}
-                      className="p-3 rounded-xl flex items-center justify-between gap-2 text-xs bg-[#202b36]"
-                    >
-                      <span className="font-bold truncate">{b.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleUnbanUser(b.id)}
-                        className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
-                      >
-                        Kaldır
-                      </button>
-                    </div>
-                  ))
-                ))}
-            </div>
           </div>
         </div>
       )}
